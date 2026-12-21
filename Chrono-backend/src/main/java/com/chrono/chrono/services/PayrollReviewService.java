@@ -2,7 +2,6 @@ package com.chrono.chrono.services;
 
 import com.chrono.chrono.dto.DailyTimeSummaryDTO;
 import com.chrono.chrono.dto.PayrollReviewDTO;
-import com.chrono.chrono.entities.Company;
 import com.chrono.chrono.entities.Payslip;
 import com.chrono.chrono.entities.User;
 import com.chrono.chrono.repositories.PayslipRepository;
@@ -14,7 +13,6 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 @Service
 public class PayrollReviewService {
@@ -38,22 +36,50 @@ public class PayrollReviewService {
 
     @Transactional(readOnly = true)
     public PayrollReviewDTO review(User user, LocalDate start, LocalDate end) {
+        return review(user, start, end, null, false);
+    }
+
+    @Transactional(readOnly = true)
+    public PayrollReviewDTO reviewRollingHourly(User user, LocalDate workStart, LocalDate workEnd, LocalDate payoutDate) {
+        return review(user, workStart, workEnd, payoutDate, true);
+    }
+
+    private PayrollReviewDTO review(User user, LocalDate start, LocalDate end, LocalDate payoutDate, boolean rollingHourly) {
         validatePeriod(start, end);
         List<PayrollReviewDTO.Issue> issues = new ArrayList<>();
+        Payslip proposed = new Payslip();
+        proposed.setPeriodStart(start);
+        proposed.setPeriodEnd(end);
+        if (rollingHourly) {
+            proposed.setWorkPeriodStart(start);
+            proposed.setWorkPeriodEnd(end);
+            var month = payoutDate == null ? java.time.YearMonth.from(end) : java.time.YearMonth.from(payoutDate);
+            proposed.setPeriodStart(month.atDay(1));
+            proposed.setPeriodEnd(month.atEndOfMonth());
+        }
         boolean cashOnly=false;
         try {
-            var calculation=calculations.calculate(user, start, end, null, false);
+            var calculation=rollingHourly ? calculations.calculateRollingHourly(user, start, end, payoutDate)
+                    : calculations.calculate(user, start, end, null, false);
+            if (rollingHourly) {
+                proposed.setPeriodStart(calculation.periodStart());
+                proposed.setPeriodEnd(calculation.periodEnd());
+            }
             cashOnly=calculation!=null&&calculation.remuneration()!=null&&calculation.remuneration().cashOnly();
             add(issues, "CALCULATION_AVAILABLE", "WARNING", "Die Berechnung mit datierten Regeln ist verfügbar. Vertragswerte, Sonderleistungen und die Steuerpflicht müssen zur Person passen; die Freigabe prüft den Entwurf erneut.", null, null);
         } catch (IllegalArgumentException | IllegalStateException | org.springframework.web.server.ResponseStatusException exception) {
             String reason = exception instanceof org.springframework.web.server.ResponseStatusException response ? response.getReason() : exception.getMessage();
             add(issues, "CALCULATION_BLOCKED", "BLOCKER", reason, null, null);
         }
-        if (!start.withDayOfMonth(1).equals(end.withDayOfMonth(1))) {
+        if (!rollingHourly && !start.withDayOfMonth(1).equals(end.withDayOfMonth(1))) {
             add(issues, "PARTIAL_PERIOD", "BLOCKER", "Mehrere Monate müssen getrennt abgerechnet werden.", null, null);
         }
         LocalDate today = LocalDate.now(ZoneId.of("Europe/Zurich"));
-        if (!end.isBefore(today)) add(issues, "FUTURE_PERIOD", "BLOCKER", "Der Zeitraum enthält noch nicht abgeschlossene Tage.", null, null);
+        if (end.isAfter(today) || !rollingHourly && end.equals(today)) {
+            add(issues, "FUTURE_PERIOD", "BLOCKER", "Der Zeitraum enthält noch nicht abgeschlossene Tage.", null, null);
+        } else if (rollingHourly && end.equals(today)) {
+            add(issues, "OPEN_WORK_DAY", "WARNING", "Der heutige Arbeitstag kann im Entwurf enthalten sein. Die Freigabe ist ab morgen möglich.", end, null);
+        }
         var summary = cashOnly?new com.chrono.chrono.dto.TimePeriodSummaryDTO(user.getUsername(),start,end,0,0,0,0,0,List.of()):tracking.getUserPeriodSummary(user, start, end);
         for (DailyTimeSummaryDTO day : summary.getDailySummaries()) {
             if (day.getDate().isAfter(today)) continue;
@@ -63,8 +89,15 @@ public class PayrollReviewService {
                 add(issues, "MISSING_TIME", "BLOCKER", "Sollzeit ohne Zeiterfassung oder erfasste Abwesenheit.", day.getDate(), null);
             }
         }
-        for (Payslip slip : payslips.findByUserAndApproved(user, true)) {
-            if (overlaps(slip, start, end)) add(issues, "APPROVED_OVERLAP", "BLOCKER", "Für diesen Zeitraum besteht bereits eine freigegebene Abrechnung. Eine Korrektur muss ausdrücklich zugeordnet werden.", null, slip.getId());
+        if (rollingHourly) {
+            String conflict = PayrollApprovalGuard.workPeriodConflict(proposed, payslips.findByUser(user));
+            if (conflict != null) add(issues, "WORK_PERIOD_CONFLICT", "BLOCKER", conflict, null, null);
+        } else {
+            for (Payslip slip : payslips.findByUserAndApproved(user, true)) {
+                if (overlaps(slip, start, end) || PayrollApprovalGuard.rollingWorkPeriodsOverlap(slip, proposed)) {
+                    add(issues, "APPROVED_OVERLAP", "BLOCKER", "Für diesen Zeitraum besteht bereits eine freigegebene Abrechnung. Eine Korrektur muss ausdrücklich zugeordnet werden.", null, slip.getId());
+                }
+            }
         }
         return new PayrollReviewDTO(user.getId(), start, end, summary.getWorkedMinutes(), summary.getExpectedMinutes(),
                 summary.getDifferenceMinutes(), summary.getDailySummaries(), List.copyOf(issues),
@@ -76,7 +109,6 @@ public class PayrollReviewService {
                 && !slip.getPeriodStart().isAfter(end) && !slip.getPeriodEnd().isBefore(start);
     }
 
-    private static boolean positive(Double value) { return value != null && Double.isFinite(value) && value > 0; }
     private static void add(List<PayrollReviewDTO.Issue> issues, String code, String severity, String message, LocalDate date, Long id) {
         issues.add(new PayrollReviewDTO.Issue(code, severity, message, date, id));
     }

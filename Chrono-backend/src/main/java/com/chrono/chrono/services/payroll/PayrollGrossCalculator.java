@@ -25,6 +25,20 @@ public final class PayrollGrossCalculator {
     }
     public static Result calculate(PayrollTerms terms, LocalDate start, LocalDate end,
             List<DailyTimeSummaryDTO> days, Double requestedHours, boolean payout, Integer balanceMinutes,PayrollPeriodData periodData) {
+        Result result = calculateWorkedTime(terms, start, end, days, requestedHours, payout, balanceMinutes);
+        if (periodData != null) com.chrono.chrono.services.PayrollPeriodInputService.validate(periodData,terms,start,end);
+        return compensateAbsencesAndAllowances(result, terms, start, end, days,
+                periodData == null ? List.of() : periodData.absencePayments());
+    }
+
+    public static Result calculateRollingHourly(PayrollTerms terms, LocalDate start, LocalDate end,
+            List<DailyTimeSummaryDTO> days, List<PayrollPeriodData.AbsencePayment> absences) {
+        var result = calculateWorkedTime(terms, start, end, days, null, false, null);
+        return compensateAbsencesAndAllowances(result, terms, start, end, days, absences);
+    }
+
+    private static Result calculateWorkedTime(PayrollTerms terms, LocalDate start, LocalDate end,
+            List<DailyTimeSummaryDTO> days, Double requestedHours, boolean payout, Integer balanceMinutes) {
         Map<LocalDate, Integer> weekMinutes = new HashMap<>();
         int worked = 0, overtime = 0;
         Set<LocalDate> seen = new HashSet<>();
@@ -58,18 +72,16 @@ public final class PayrollGrossCalculator {
             if ("CH".equals(terms.country()) && terms.overtimePremiumRate().compareTo(new BigDecimal("0.25")) < 0) throw new IllegalStateException("Der historische Saldo trennt Überstunden und Überzeit noch nicht. Eine Auszahlung mit weniger als 25 % Zuschlag benötigt eine gesonderte Zuordnung.");
             additional = minutesPay(paidMinutes, terms.overtimeHourlyRate().multiply(BigDecimal.ONE.add(terms.overtimePremiumRate())), terms.country());
         }
-        var result=new Result(base, premium, additional, base.add(premium).add(additional), paidMinutes);
-        return compensateAbsencesAndAllowances(result,terms,start,end,days,periodData);
+        return new Result(base, premium, additional, base.add(premium).add(additional), paidMinutes);
     }
     private static Result compensateAbsencesAndAllowances(Result result,PayrollTerms terms,LocalDate start,LocalDate end,
-            List<DailyTimeSummaryDTO> days,PayrollPeriodData data) {
+            List<DailyTimeSummaryDTO> days,List<PayrollPeriodData.AbsencePayment> absences) {
         var contract=terms.hourlyAllowance();
-        if(data!=null) com.chrono.chrono.services.PayrollPeriodInputService.validate(data,terms,start,end);
         if(contract==null) return result;
         Map<String,BigDecimal> earnings=new LinkedHashMap<>(); BigDecimal paidAbsences=BigDecimal.ZERO;
         Map<LocalDate,Integer> minutes=new HashMap<>();
         days.stream().filter(d -> !d.getDate().isBefore(start)&&!d.getDate().isAfter(end)).forEach(d -> minutes.put(d.getDate(),d.getWorkedMinutes()));
-        if(data!=null) for(var absence:data.absencePayments()) {
+        for(var absence:absences) {
             if(minutes.merge(absence.date(),absence.minutes(),Math::addExact)>1440) throw new IllegalStateException("Arbeits- und Abwesenheitsminuten übersteigen einen Kalendertag.");
             String label=switch(absence.type()){case "VACATION"->"Paid vacation";case "HOLIDAY"->"Paid public holidays";default->"Employer sick pay";};
             // Sum unrounded amounts per component, then round once, like other earnings.

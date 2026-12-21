@@ -107,6 +107,84 @@ class PayrollCorrectionIntegrationTest {
         assertEquals(originalEarnings, originalFromDatabase.getEarnings().stream().map(p -> p.getType() + ":" + p.getAmount()).toList());
     }
 
+    @Test void rollingHourlyCorrectionUsesTheActualWorkDatesAndPreservesBothApprovedOriginals() {
+        user.setIsHourly(true);
+        users.saveAndFlush(user);
+        var january = LocalDate.of(2026, 1, 1);
+        var february = LocalDate.of(2026, 2, 1);
+        var firstCutoff = LocalDate.of(2026, 1, 19);
+        var secondStart = firstCutoff.plusDays(1);
+        var secondCutoff = LocalDate.of(2026, 2, 20);
+        var firstPayout = LocalDate.of(2026, 1, 24);
+        var secondPayout = LocalDate.of(2026, 2, 24);
+        var correctionDate = LocalDate.of(2026, 3, 3);
+        var rule = PayrollTestTerms.change(PayrollTestTerms.swiss(),
+                Map.of("payType", "HOURLY", "amount", "30", "entryDate", january.toString()));
+        rules.put(1, rule);
+        rules.put(2, rule);
+        var correctionDay = LocalDate.of(2026, 1, 27);
+        var before = workedDay(correctionDay, 203L, 204L, 8);
+        var after = workedDay(correctionDay, 207L, 208L, 9);
+        var current = new java.util.concurrent.atomic.AtomicReference<>(before);
+        var januaryWork = workedDay(LocalDate.of(2026, 1, 12), 201L, 202L, 8);
+        var moreJanuaryWork = workedDay(LocalDate.of(2026, 1, 13), 209L, 210L, 8);
+        var februaryWork = workedDay(LocalDate.of(2026, 2, 12), 205L, 206L, 8);
+        when(tracking.getUserPeriodSummary(any(), any(), any())).thenAnswer(args -> {
+            LocalDate from = args.getArgument(1);
+            LocalDate through = args.getArgument(2);
+            var days = List.of(januaryWork, moreJanuaryWork, current.get(), februaryWork).stream()
+                    .filter(day -> !day.getDate().isBefore(from) && !day.getDate().isAfter(through)).toList();
+            return new TimePeriodSummaryDTO("fixture", from, through, 0, 0, 0, 0, 0, days);
+        });
+
+        doReturn(firstPayout).when(calculations).payrollToday();
+        var first = payroll.generateRollingHourlyPayslip(user.getId(), january, firstCutoff, firstPayout, null, false);
+        payroll.approvePayslip(first.getId(), "January verified");
+        doReturn(secondPayout).when(calculations).payrollToday();
+        var second = payroll.generateRollingHourlyPayslip(user.getId(), secondStart, secondCutoff, secondPayout, null, false);
+        payroll.approvePayslip(second.getId(), "February verified");
+        assertEquals(480.0, first.getGrossSalary(), 0.000001);
+        assertEquals(480.0, second.getGrossSalary(), 0.000001);
+        var firstFingerprint = fingerprint(first);
+        var secondFingerprint = fingerprint(second);
+        var trace = timeCorrectionTraces.saveAndFlush(new TimeCorrectionTrace(user, 1L, correctionDay, Instant.now(),
+                proofSnapshot(before), proofSnapshot(after), 60, null));
+        current.set(after);
+        doReturn(correctionDate).when(calculations).payrollToday();
+
+        var batch = corrections.generate(second.getId(),
+                new PayrollCorrectionService.Request("January work corrected", correctionDate, null), "test-admin");
+        assertEquals(1, batch.size());
+        var delta = batch.get(0);
+        assertFalse(timeCorrectionOutcomes.existsById(trace.getId()));
+        payroll.approveBatch(List.of(delta.getId()), "Time correction verified");
+
+        entities.flush();
+        entities.clear();
+        var januaryOriginal = slips.findById(first.getId()).orElseThrow();
+        var februaryOriginal = slips.findById(second.getId()).orElseThrow();
+        var approvedDelta = slips.findById(delta.getId()).orElseThrow();
+        assertEquals(january, januaryOriginal.getWorkPeriodStart());
+        assertEquals(firstCutoff, januaryOriginal.getWorkPeriodEnd());
+        assertEquals(secondStart, februaryOriginal.getWorkPeriodStart());
+        assertEquals(secondCutoff, februaryOriginal.getWorkPeriodEnd());
+        assertEquals(february, februaryOriginal.getPeriodStart());
+        assertEquals(LocalDate.of(2026, 2, 28), februaryOriginal.getPeriodEnd());
+        assertEquals(secondPayout, februaryOriginal.getPayoutDate());
+        assertEquals(firstFingerprint, fingerprint(januaryOriginal));
+        assertEquals(secondFingerprint, fingerprint(februaryOriginal));
+        assertTrue(approvedDelta.isApproved());
+        assertEquals(februaryOriginal.getId(), approvedDelta.getCorrectionOfId());
+        assertEquals(secondStart, approvedDelta.getWorkPeriodStart());
+        assertEquals(secondCutoff, approvedDelta.getWorkPeriodEnd());
+        assertEquals(30.0, approvedDelta.getGrossSalary(), 0.000001);
+        var proof = timeTraceService.findForPayslip(approvedDelta.getId(), februaryOriginal.getUser()).get(0);
+        assertEquals(trace.getId(), proof.traceId());
+        assertEquals(PayrollTimeTraceService.Status.IN_PAYSLIP, proof.status());
+        assertEquals("Base salary", proof.component());
+        assertEquals(0, new BigDecimal("30.00").compareTo(proof.amount()));
+    }
+
     @Test void externalExportIsRetryableAndConfirmationDoesNotCreateOrModifyPayrollDocuments() {
         user.setIsHourly(true);
         users.saveAndFlush(user);

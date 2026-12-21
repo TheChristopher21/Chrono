@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { PayslipHoursComposition } from '../components/HoursTrace';
 import api from '../utils/api';
+import { canEditPayslipPayout, getPayslipPeriod } from '../utils/payrollPeriods';
 import { useTranslation } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import ScheduleAllModal from '../components/ScheduleAllModal';
@@ -11,6 +12,11 @@ import { useRefreshOnMutation } from '../hooks/useRefreshOnMutation.js';
 
 // Styles
 import "../styles/UserPayslipsPageScoped.css"; // <— NEU
+
+const formatPayslipPeriod = (slip) => {
+    const { start, end } = getPayslipPeriod(slip);
+    return `${start} – ${end}`;
+};
 
 const PayslipsPage = () => {
     const { t } = useTranslation();
@@ -158,11 +164,11 @@ const PayslipsPage = () => {
                                 <tbody>
                                 {pendingSlips.map(ps => (
                                     <tr key={ps.id}>
-                                        <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td><td data-label={t('payslips.period')}>{ps.periodStart} – {ps.periodEnd}</td>
+                                        <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td><td data-label={t('payslips.period')}>{formatPayslipPeriod(ps)}</td>
                                         <td data-label={t('payslips.gross')}>{ps.grossSalary?.toFixed(2)} {ps.currency || 'CHF'}</td><td data-label={t('payslips.net')}>{ps.netSalary?.toFixed(2)} {ps.currency || 'CHF'}</td>
                                         <td data-label={t('payslips.payoutDate')}>{ps.payoutDate}</td>
                                         <td className="actions-col">
-                                            <button type="button" className="button-secondary" onClick={() => editPayoutDate(ps.id, ps.payoutDate)}>{t('payslips.editPayout')}</button>
+                                            {canEditPayslipPayout(ps) && <button type="button" className="button-secondary" onClick={() => editPayoutDate(ps.id, ps.payoutDate)}>{t('payslips.editPayout')}</button>}
                                             <button type="button" className="button-success" onClick={() => approve(ps.id)}>{t('payslips.approve')}</button>
                                         </td>
                                     </tr>
@@ -225,7 +231,7 @@ const PayslipsPage = () => {
                                         return <Fragment key={ps.id}>
                                         <tr>
                                             {isAdmin && <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td>}
-                                            <td data-label={t('payslips.period')}>{ps.periodStart} – {ps.periodEnd}{ps.correctionOfId && <div>Differenzbeleg zu #{ps.correctionOfId}{Number(ps.netSalary) < 0 ? ' · Rückforderung / Verrechnung' : ''}</div>}</td>
+                                            <td data-label={t('payslips.period')}>{formatPayslipPeriod(ps)}{ps.correctionOfId && <div>Differenzbeleg zu #{ps.correctionOfId}{Number(ps.netSalary) < 0 ? ' · Rückforderung / Verrechnung' : ''}</div>}</td>
                                             <td data-label={t('payslips.gross')}>{ps.grossSalary?.toFixed(2)} {ps.currency || 'CHF'}</td><td data-label={t('payslips.net')}>{ps.netSalary?.toFixed(2)} {ps.currency || 'CHF'}</td>
                                             <td data-label={t('payslips.payoutDate')}>{ps.payoutDate}</td>
                                             <td className="actions-col">

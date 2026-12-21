@@ -72,12 +72,15 @@ public class PayslipController {
             @RequestParam Long userId,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate start,
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate payoutDate,
+            @RequestParam(defaultValue = "false") boolean rollingHourly,
             Principal principal) {
         User requester = requireRequester(principal);
         User target = requireTargetUser(userId);
         requirePayrollAccess(requester, target);
         try {
-            return ResponseEntity.ok(payrollReviewService.review(target, start, end));
+            return ResponseEntity.ok(rollingHourly ? payrollReviewService.reviewRollingHourly(target, start, end, payoutDate)
+                    : payrollReviewService.review(target, start, end));
         } catch (IllegalArgumentException exception) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, exception.getMessage());
         }
@@ -114,10 +117,13 @@ public class PayslipController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate payoutDate,
             @RequestParam(defaultValue = "false") boolean payoutOvertime,
             @RequestParam(required = false) Double overtimeHours,
+            @RequestParam(defaultValue = "false") boolean rollingHourly,
             Principal principal) {
         User requester = requireRequester(principal);
         requirePayrollAccess(requester, requireTargetUser(userId));
-        Payslip ps = payrollService.generatePayslip(userId, start, end, payoutDate, overtimeHours, payoutOvertime);
+        Payslip ps = rollingHourly
+                ? payrollService.generateRollingHourlyPayslip(userId, start, end, payoutDate, overtimeHours, payoutOvertime)
+                : payrollService.generatePayslip(userId, start, end, payoutDate, overtimeHours, payoutOvertime);
         return ResponseEntity.ok(new PayslipDTO(ps));
     }
 

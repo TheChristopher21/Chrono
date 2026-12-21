@@ -139,7 +139,8 @@ public class PayrollTimeTraceService {
     public void recordApproval(Payslip slip) {
         if (!slip.isApproved() || !PayrollCalculationService.VERSION.equals(slip.getCalculationVersion())
                 || slip.getCalculationSnapshot() == null || slip.getUser().getCompany() == null) return;
-        List<TimeCorrectionTrace> candidates = traces.findByUserIdAndWorkDateBetween(slip.getUser().getId(), slip.getPeriodStart(), slip.getPeriodEnd())
+        List<TimeCorrectionTrace> candidates = traces.findByUserIdAndWorkDateBetween(slip.getUser().getId(),
+                        slip.effectiveWorkPeriodStart(), slip.effectiveWorkPeriodEnd())
                 .stream().filter(trace -> belongsTo(trace, slip.getUser())).toList();
         if (candidates.isEmpty()) return;
         var snapshot = readableSnapshot(slip);
@@ -269,7 +270,7 @@ public class PayrollTimeTraceService {
     private static View view(TimeCorrectionTrace trace, User user, Status status, PayrollTimeTraceOutcome outcome, Payslip slip, String reason) {
         return new View(trace.getId(), trace.getAnchorRequestId(), trace.getWorkDate(), user.getId(), fullName(user), status,
                 outcome == null ? null : outcome.getAmount(), slip == null ? null : slip.getCurrency(), outcome == null ? null : outcome.getComponent(),
-                slip == null ? null : slip.getPeriodStart(), slip == null ? null : slip.getPeriodEnd(), slip == null ? null : slip.getId(),
+                slip == null ? null : slip.effectiveWorkPeriodStart(), slip == null ? null : slip.effectiveWorkPeriodEnd(), slip == null ? null : slip.getId(),
                 status == Status.EXTERNAL_CONFIRMED ? outcome.getSettlementDate() : status == Status.IN_PAYSLIP && slip.isCorrection() ? slip.getPayoutDate() : null,
                 reason, outcome == null ? null : outcome.getExternalReference(), workedDelta(trace), trace.getBalanceMinutesDelta(),
                 outcome == null ? null : outcome.getGroupAmount(), outcome == null ? null : outcome.getGroupSize());
@@ -308,7 +309,8 @@ public class PayrollTimeTraceService {
     }
 
     private static Payslip coveringOriginal(List<Payslip> originals, LocalDate date) {
-        return originals.stream().filter(slip -> !date.isBefore(slip.getPeriodStart()) && !date.isAfter(slip.getPeriodEnd()))
+        return originals.stream().filter(slip -> !date.isBefore(slip.effectiveWorkPeriodStart())
+                        && !date.isAfter(slip.effectiveWorkPeriodEnd()))
                 .max(Comparator.comparing(Payslip::getId)).orElse(null);
     }
 

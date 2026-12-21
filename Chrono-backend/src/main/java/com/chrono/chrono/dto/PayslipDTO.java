@@ -12,6 +12,8 @@ public class PayslipDTO {
     private String lastName;
     private LocalDate periodStart;
     private LocalDate periodEnd;
+    private LocalDate workPeriodStart;
+    private LocalDate workPeriodEnd;
     private Double grossSalary;
     private Double deductions;
     private Double netSalary;
@@ -47,6 +49,8 @@ public class PayslipDTO {
         this.lastName = ps.getUser() != null ? ps.getUser().getLastName() : null;
         this.periodStart = ps.getPeriodStart();
         this.periodEnd = ps.getPeriodEnd();
+        this.workPeriodStart = ps.getWorkPeriodStart();
+        this.workPeriodEnd = ps.getWorkPeriodEnd();
         this.grossSalary = ps.getGrossSalary();
         this.deductions = ps.getDeductions();
         this.netSalary = ps.getNetSalary();
@@ -86,6 +90,8 @@ public class PayslipDTO {
     public Long getUserId() { return userId; }
     public LocalDate getPeriodStart() { return periodStart; }
     public LocalDate getPeriodEnd() { return periodEnd; }
+    public LocalDate getWorkPeriodStart() { return workPeriodStart; }
+    public LocalDate getWorkPeriodEnd() { return workPeriodEnd; }
     public Double getGrossSalary() { return grossSalary; }
     public Double getDeductions() { return deductions; }
     public Double getNetSalary() { return netSalary; }

@@ -71,6 +71,7 @@ const users = [
   { id: 101, firstName: 'Anna', lastName: 'Offen', monthlySalary: 5000 },
   { id: 102, firstName: 'Reto', lastName: 'Pruefung', monthlySalary: 4800 },
   { id: 103, firstName: 'Bea', lastName: 'Freigegeben', monthlySalary: 5100 },
+  { id: 104, firstName: 'Mila', lastName: 'Stundenlohn', isHourly: true },
 ];
 
 const rowFor = (name) => screen.getByText(name).closest('tr');
@@ -269,6 +270,139 @@ describe('AdminPayslipsPage', () => {
         },
       });
     });
+  });
+
+  it('previews and creates a rolling hourly payslip using work dates and the current payout date', async () => {
+    const previous = apiMock.get.getMockImplementation();
+    const reviewData = {
+      ready: true,
+      days: [],
+      issues: [{ code: 'OPEN_WORK_DAY', severity: 'WARNING', message: 'Der heutige Arbeitstag ist noch offen.' }],
+    };
+    let resolveReview;
+    apiMock.get.mockImplementation((url, ...args) => {
+      if (url !== '/api/payslips/admin/review') return previous(url, ...args);
+      if (args[0].params.payoutDate === '2026-12-24') return Promise.resolve({ data: reviewData });
+      return new Promise(resolve => { resolveReview = resolve; });
+    });
+    const user = userEvent.setup();
+    render(<AdminPayslipsPage />);
+
+    await screen.findByText('Anna Offen');
+    await user.click(screen.getByRole('button', { name: '+ Neue Abrechnung' }));
+    const section = within(screen.getByRole('region', { name: 'Neue Lohnabrechnung erstellen' }));
+    const employee = section.getByLabelText('Mitarbeiter');
+    await user.selectOptions(employee, '101');
+    await user.click(section.getByLabelText('Ueberstunden auszahlen'));
+    await user.type(section.getByLabelText('Ueberstunden (Std:Min.)'), '16:54');
+    await user.selectOptions(employee, '104');
+    fireEvent.change(section.getByLabelText('Startdatum'), { target: { value: '2026-11-20' } });
+    fireEvent.change(section.getByLabelText('Enddatum'), { target: { value: '2026-12-21' } });
+
+    const rollingMode = section.getByLabelText('Separaten Arbeitszeitraum verwenden');
+    expect(rollingMode).toBeChecked();
+    expect(section.queryByLabelText('Ueberstunden auszahlen')).not.toBeInTheDocument();
+    const create = section.getByRole('button', { name: 'Abrechnung erstellen' });
+    expect(create).toBeDisabled();
+    await user.click(section.getByRole('button', { name: 'Vorschau berechnen' }));
+    expect(section.getByRole('alert')).toHaveTextContent('Bitte ein Auszahlungsdatum angeben.');
+
+    const payout = section.getByLabelText('Auszahlung');
+    fireEvent.change(payout, { target: { value: '2026-12-24' } });
+    expect(await section.findByText('Der heutige Arbeitstag ist noch offen.')).toBeInTheDocument();
+    const period = { userId: '104', start: '2026-11-20', end: '2026-12-21', rollingHourly: true };
+    expect(apiMock.get).toHaveBeenCalledWith('/api/payslips/admin/review', {
+      params: { ...period, payoutDate: '2026-12-24' },
+    });
+    expect(create).toBeEnabled();
+
+    fireEvent.change(payout, { target: { value: '2026-12-25' } });
+    expect(create).toBeDisabled();
+    expect(apiMock.get).toHaveBeenCalledWith('/api/payslips/admin/review', {
+      params: { ...period, payoutDate: '2026-12-25' },
+    });
+    await act(async () => resolveReview({ data: reviewData }));
+    await user.click(create);
+    expect(apiMock.post).toHaveBeenCalledWith('/api/payslips/generate', null, {
+      params: { ...period, payoutDate: '2026-12-25', payoutOvertime: false, overtimeHours: null },
+    });
+  });
+
+  it('keeps the standard payroll option available for hourly employees', async () => {
+    const user = userEvent.setup();
+    render(<AdminPayslipsPage />);
+    await screen.findByText('Anna Offen');
+    await user.click(screen.getByRole('button', { name: '+ Neue Abrechnung' }));
+    const section = within(screen.getByRole('region', { name: 'Neue Lohnabrechnung erstellen' }));
+    await user.selectOptions(section.getByLabelText('Mitarbeiter'), '104');
+    fireEvent.change(section.getByLabelText('Startdatum'), { target: { value: '2026-08-01' } });
+    fireEvent.change(section.getByLabelText('Enddatum'), { target: { value: '2026-08-31' } });
+    const rollingMode = section.getByLabelText('Separaten Arbeitszeitraum verwenden');
+    expect(rollingMode).not.toBeChecked();
+    await user.click(rollingMode);
+    expect(section.getByLabelText('Auszahlung')).toBeRequired();
+    await user.click(rollingMode);
+    expect(section.getByLabelText('Ueberstunden auszahlen')).toBeInTheDocument();
+    expect(section.getByLabelText('Auszahlung')).not.toBeRequired();
+    await user.click(section.getByRole('button', { name: 'Abrechnung erstellen' }));
+    expect(apiMock.post).toHaveBeenCalledWith('/api/payslips/generate', null, {
+      params: {
+        userId: '104',
+        start: '2026-08-01',
+        end: '2026-08-31',
+        payoutDate: '',
+        payoutOvertime: false,
+        overtimeHours: null,
+      },
+    });
+  });
+
+  it('displays and filters rolling payslips by their recorded work period', async () => {
+    const previous = apiMock.get.getMockImplementation();
+    apiMock.get.mockImplementation((url, ...args) => url === '/api/payslips/admin/pending'
+      ? Promise.resolve({ data: [{
+        ...pendingSlip,
+        periodStart: '2026-12-01',
+        periodEnd: '2026-12-31',
+        workPeriodStart: '2026-11-20',
+        workPeriodEnd: '2026-12-21',
+      }] })
+      : previous(url, ...args));
+    render(<AdminPayslipsPage />);
+
+    await screen.findByText('Anna Offen');
+    expect(within(rowFor('Anna Offen')).getByText('20.11.2026 - 21.12.2026')).toBeInTheDocument();
+    expect(within(rowFor('Bea Freigegeben')).getByText('01.07.2026 - 31.07.2026')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Start'), { target: { value: '2026-11-20' } });
+    fireEvent.change(screen.getByLabelText('Ende'), { target: { value: '2026-12-21' } });
+    expect(screen.getByText('Anna Offen')).toBeInTheDocument();
+    expect(screen.queryByText('Bea Freigegeben')).not.toBeInTheDocument();
+  });
+
+  it('omits payout changes for rolling original drafts and offers them for corrections', async () => {
+    const previous = apiMock.get.getMockImplementation();
+    const original = { ...pendingSlip, workPeriodStart: '2026-06-20', workPeriodEnd: '2026-07-21' };
+    const correction = { ...original, id: 14, firstName: 'Mila', correctionOfId: original.id };
+    apiMock.get.mockImplementation((url, ...args) => url === '/api/payslips/admin/pending'
+      ? Promise.resolve({ data: [original, correction] })
+      : previous(url, ...args));
+    const user = userEvent.setup();
+    render(<AdminPayslipsPage />);
+
+    await screen.findByText('Anna Offen');
+    const originalRow = within(rowFor('Anna Offen'));
+    await user.click(originalRow.getByRole('button', { name: 'Weitere Aktionen' }));
+    expect(originalRow.queryByRole('button', { name: 'Auszahlung aendern' })).not.toBeInTheDocument();
+    await user.click(originalRow.getByRole('button', { name: 'Details anzeigen' }));
+    const drawer = within(screen.getByRole('dialog'));
+    expect(drawer.queryByRole('button', { name: 'Korrigieren' })).not.toBeInTheDocument();
+    await user.click(drawer.getByRole('button', { name: 'Schliessen' }));
+    await user.click(originalRow.getByRole('checkbox'));
+    expect(screen.queryByRole('button', { name: 'Auszahlung planen' })).not.toBeInTheDocument();
+
+    const correctionRow = within(rowFor('Mila Offen'));
+    await user.click(correctionRow.getByRole('button', { name: 'Weitere Aktionen' }));
+    expect(correctionRow.getByRole('button', { name: 'Auszahlung aendern' })).toBeInTheDocument();
   });
 
   it('converts overtime entered as hours and minutes before creating the payslip', async () => {

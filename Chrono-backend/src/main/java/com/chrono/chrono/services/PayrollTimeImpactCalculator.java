@@ -90,6 +90,9 @@ public class PayrollTimeImpactCalculator {
             return Map.of();
         }
 
+        var work = snapshot.workPeriod();
+        LocalDate start = work == null ? snapshot.periodStart() : work.start();
+        LocalDate end = work == null ? snapshot.periodEnd() : work.end();
         Map<LocalDate, Snapshot> replacements = new LinkedHashMap<>();
         var first = traces.get(0);
         if (first == null) return Map.of();
@@ -97,7 +100,7 @@ public class PayrollTimeImpactCalculator {
             if (trace == null || trace.getReason() != null || !Objects.equals(first.getUserId(), trace.getUserId())
                     || !Objects.equals(first.getCompanyId(), trace.getCompanyId())) return Map.of();
             LocalDate date = trace.getWorkDate();
-            if (date == null || date.isBefore(snapshot.periodStart()) || date.isAfter(snapshot.periodEnd())) return Map.of();
+            if (date == null || date.isBefore(start) || date.isAfter(end)) return Map.of();
             var before = new Snapshot(punches(trace.getBeforePunches()), trace.getBeforeWorkedMinutes(),
                     trace.getBeforeBreakMinutes(), trace.getBeforeExpectedMinutes());
             var after = new Snapshot(punches(trace.getAfterPunches()), trace.getAfterWorkedMinutes(),
@@ -109,13 +112,11 @@ public class PayrollTimeImpactCalculator {
         }
 
         try {
-            var inputs = snapshot.periodInputs() == null ? null : snapshot.periodInputs().data();
-            var after = gross(snapshot.terms(), snapshot.periodStart(), snapshot.periodEnd(), snapshot.days(), inputs);
+            var after = gross(snapshot, snapshot.days());
             var afterEarnings = PayrollGrossCalculator.earnings(after);
             if (!afterEarnings.equals(PayrollGrossCalculator.earnings(snapshot.gross()))
                     || after.total().compareTo(snapshot.gross().total()) != 0) return Map.of();
-            var before = gross(snapshot.terms(), snapshot.periodStart(), snapshot.periodEnd(),
-                    replace(snapshot.days(), replacements), inputs);
+            var before = gross(snapshot, replace(snapshot.days(), replacements));
             var afterComponents = components(after);
             var beforeComponents = components(before);
             Map<String, BigDecimal> differences = new LinkedHashMap<>();
@@ -163,6 +164,15 @@ public class PayrollTimeImpactCalculator {
     private static PayrollGrossCalculator.Result gross(PayrollTerms terms, LocalDate start, LocalDate end,
                                                         List<DailyTimeSummaryDTO> days, PayrollPeriodData inputs) {
         return PayrollGrossCalculator.calculate(terms, start, end, days, null, false, null, inputs);
+    }
+
+    private static PayrollGrossCalculator.Result gross(PayrollCalculationService.Calculation snapshot, List<DailyTimeSummaryDTO> days) {
+        var work = snapshot.workPeriod();
+        if (work != null) {
+            return PayrollGrossCalculator.calculateRollingHourly(snapshot.terms(), work.start(), work.end(), days, work.absencePayments());
+        }
+        var inputs = snapshot.periodInputs() == null ? null : snapshot.periodInputs().data();
+        return gross(snapshot.terms(), snapshot.periodStart(), snapshot.periodEnd(), days, inputs);
     }
 
     private static Map<String, BigDecimal> components(PayrollGrossCalculator.Result gross) {

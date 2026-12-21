@@ -3,6 +3,7 @@ package com.chrono.chrono.services;
 import com.chrono.chrono.entities.*;
 import com.chrono.chrono.dto.DailyTimeSummaryDTO;
 import com.chrono.chrono.services.payroll.*;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import java.time.*;
@@ -34,10 +35,26 @@ public class PayrollCalculationService {
         public Correction(PayrollLedgerService.Reference baseline,String reason,Double hours){this(baseline,reason,hours,null,null);}
         public Correction(PayrollLedgerService.Reference baseline,String reason,Double hours,PayrollYearAssignment assignment){this(baseline,reason,hours,assignment,null);}
     }
+    public record WorkPeriod(LocalDate start, LocalDate end, LocalDate payoutDate,
+            List<PayrollPeriodInputService.Reference> inputs) {
+        public List<PayrollPeriodData.AbsencePayment> absencePayments() {
+            return inputs.stream().flatMap(input -> input.data().absencePayments().stream())
+                    .filter(absence -> !absence.date().isBefore(start) && !absence.date().isAfter(end))
+                    .toList();
+        }
+    }
+
     public record Calculation(Long rulesVersion, PayrollTerms terms, LocalDate periodStart, LocalDate periodEnd, List<DailyTimeSummaryDTO> days,
             PayrollGrossCalculator.Result gross, Map<String, Double> employee, Map<String, Double> employer, String taxReference,
             SwissPayrollSettlement.Basis swissBasis, GermanPayrollTax.Basis germanBasis, List<PayrollLedgerService.Reference> history, Correction correction,
-            PayrollPeriodInputService.Reference periodInputs,PayrollRemuneration remuneration) {
+            PayrollPeriodInputService.Reference periodInputs,PayrollRemuneration remuneration,
+            @JsonInclude(JsonInclude.Include.NON_NULL) WorkPeriod workPeriod) {
+        public Calculation(Long rulesVersion,PayrollTerms terms,LocalDate start,LocalDate end,List<DailyTimeSummaryDTO> days,
+                PayrollGrossCalculator.Result gross,Map<String,Double> employee,Map<String,Double> employer,String reference,
+                SwissPayrollSettlement.Basis swissBasis,GermanPayrollTax.Basis germanBasis,List<PayrollLedgerService.Reference> history,
+                Correction correction,PayrollPeriodInputService.Reference inputs,PayrollRemuneration remuneration) {
+            this(rulesVersion,terms,start,end,days,gross,employee,employer,reference,swissBasis,germanBasis,history,correction,inputs,remuneration,null);
+        }
         public Calculation(Long rulesVersion,PayrollTerms terms,LocalDate start,LocalDate end,List<DailyTimeSummaryDTO> days,
                 PayrollGrossCalculator.Result gross,Map<String,Double> employee,Map<String,Double> employer,String reference,
                 SwissPayrollSettlement.Basis swissBasis,GermanPayrollTax.Basis germanBasis,List<PayrollLedgerService.Reference> history,Correction correction,PayrollPeriodInputService.Reference inputs) {
@@ -51,8 +68,8 @@ public class PayrollCalculationService {
         public Calculation(Long rulesVersion, PayrollTerms terms, LocalDate start, LocalDate end, List<DailyTimeSummaryDTO> days, PayrollGrossCalculator.Result gross, Map<String, Double> employee, Map<String, Double> employer, String reference) {
             this(rulesVersion, terms, start, end, days, gross, employee, employer, reference, null, null, List.of(), null);
         }
-        public Calculation withCorrection(Correction value) { return new Calculation(rulesVersion, terms, periodStart, periodEnd, days, gross, employee, employer, taxReference, swissBasis, germanBasis, history, value,periodInputs,remuneration); }
-        public Calculation withGross(PayrollGrossCalculator.Result value) { return new Calculation(rulesVersion,terms,periodStart,periodEnd,days,value,employee,employer,taxReference,swissBasis,germanBasis,history,correction,periodInputs,remuneration); }
+        public Calculation withCorrection(Correction value) { return new Calculation(rulesVersion, terms, periodStart, periodEnd, days, gross, employee, employer, taxReference, swissBasis, germanBasis, history, value,periodInputs,remuneration,workPeriod); }
+        public Calculation withGross(PayrollGrossCalculator.Result value) { return new Calculation(rulesVersion,terms,periodStart,periodEnd,days,value,employee,employer,taxReference,swissBasis,germanBasis,history,correction,periodInputs,remuneration,workPeriod); }
     }
     public Calculation calculate(User user, LocalDate start, LocalDate end, Double hours, boolean payout) {
         return calculate(user, start, end, hours, payout, Map.of(), 0);
@@ -66,16 +83,8 @@ public class PayrollCalculationService {
         var resolved = terms.resolve(user, start, end);
         var t=resolved.terms();boolean cashOnly=t.exitDate()!=null&&start.isAfter(t.exitDate());
         if(cashOnly)TaxCalculationService.validatePostEmploymentPeriod(t,start,end);else TaxCalculationService.validateSupportedPeriod(t, start, end);
-        LocalDate timeStart = resolved.terms().hourly() ? start.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) : start;
-        if (timeStart.isBefore(resolved.terms().entryDate())) timeStart = resolved.terms().entryDate();
-        if (!cashOnly&&timeStart.isBefore(start) && !terms.resolve(user, timeStart, end).versionId().equals(resolved.versionId())) throw new IllegalStateException("Stundenlohnregeln ändern innerhalb einer Abrechnungswoche. Die Woche muss gesondert aufgeteilt werden.");
-        for (var dated : (cashOnly?Map.<LocalDate,User>of():employment.resolveUserSnapshotsForRange(user, timeStart, end)).entrySet()) {
-            var historical = dated.getValue();
-            if (Boolean.TRUE.equals(historical.getIsHourly()) != resolved.terms().hourly()) throw new IllegalStateException("Lohnart und historisches Arbeitszeitmodell stimmen nicht überein.");
-            if (payout && !resolved.terms().hourly()) validateOvertimeContract(resolved.terms(), historical, dated.getKey());
-        }
         if(cashOnly&&payout)throw new IllegalStateException("Nach Austritt keine erneute Zeitkontoauszahlung über eine zusätzliche Nachzahlungsperiode.");
-        var days = cashOnly?List.<DailyTimeSummaryDTO>of():tracking.getUserPeriodSummary(user, timeStart, end).getDailySummaries();
+        var days = cashOnly ? List.<DailyTimeSummaryDTO>of() : workDays(user,start,end,resolved,payout);
         int earlierDeltaMinutes = 0;
         LocalDate accountStart = payout ? tracking.getPayrollOvertimeAccountStart(user, end) : null;
         for (Payslip delta : provisional.values()) if (delta.isPayoutOvertime() && delta.getOvertimeHours() != null
@@ -93,6 +102,82 @@ public class PayrollCalculationService {
         var periodInput=inputs.flatMap(service -> service.resolve(user,start,end)).orElse(null);
         if(!cashOnly)inputs.ifPresent(service -> service.requireHourlyAbsenceReview(user,start,end,resolved.terms(),periodInput));
         var gross = cashOnly?new PayrollGrossCalculator.Result(BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,BigDecimal.ZERO,0):PayrollGrossCalculator.calculate(resolved.terms(), start, end, days, hours, payout, balance,periodInput==null?null:periodInput.data());
+        return settle(user,start,end,resolved,days,gross,periodInput,cashOnly,provisional,openingVersionId,null);
+    }
+
+    public Calculation calculateRollingHourly(User user, LocalDate workStart, LocalDate workEnd, LocalDate payoutDate) {
+        return calculateRollingHourly(user, workStart, workEnd, payoutDate, Map.of(), null);
+    }
+
+    Calculation calculateRollingHourly(User user, LocalDate workStart, LocalDate workEnd, LocalDate payoutDate,
+            Map<Long, Payslip> provisional, Long openingVersionId) {
+        PayrollReviewService.validatePeriod(workStart, workEnd);
+        if (workEnd.isAfter(payrollToday())) throw new IllegalStateException("Arbeitstage in der Zukunft können nicht abgerechnet werden.");
+        if (payoutDate == null || payoutDate.isBefore(workEnd)) {
+            throw new IllegalArgumentException("Das Auszahlungsdatum muss am oder nach dem letzten Arbeitstag liegen.");
+        }
+        YearMonth month = YearMonth.from(payoutDate);
+        if (workStart.getYear() != month.getYear() || workStart.isBefore(month.minusMonths(1).atDay(1))) {
+            throw new IllegalArgumentException("Für den Stundenlohn Arbeitstage im Auszahlungsmonat und im Vormonat desselben Lohnjahres auswählen.");
+        }
+        var resolved = terms.resolve(user, workStart, workEnd);
+        var t = resolved.terms();
+        if (!t.hourly() || !"CH".equals(t.country())) {
+            throw new IllegalStateException("Dieser Abrechnungszeitraum setzt bestätigte Schweizer Stundenlohnregeln voraus.");
+        }
+        if (workStart.isBefore(t.entryDate()) || t.exitDate() != null && payoutDate.isAfter(t.exitDate())) {
+            throw new IllegalStateException("Arbeitszeitraum und Auszahlung müssen innerhalb der Beschäftigung liegen.");
+        }
+        LocalDate start = month.atDay(1).isBefore(t.entryDate()) ? t.entryDate() : month.atDay(1);
+        LocalDate end = t.exitDate() != null && t.exitDate().isBefore(month.atEndOfMonth()) ? t.exitDate() : month.atEndOfMonth();
+        TaxCalculationService.validateSupportedPeriod(t, start, end);
+        if (!terms.resolve(user, start, end).versionId().equals(resolved.versionId())) {
+            throw new IllegalStateException("Die Lohnregeln müssen für Arbeitszeitraum und Lohnmonat übereinstimmen.");
+        }
+        var days = workDays(user, workStart, workEnd, resolved, false);
+        var periodInput = inputs.flatMap(service -> service.resolve(user, start, end)).orElse(null);
+        List<PayrollPeriodInputService.Reference> workInputs = new ArrayList<>();
+        if (inputs.isPresent()) {
+            var service = inputs.get();
+            for (YearMonth workMonth = YearMonth.from(workStart); !workMonth.isAfter(YearMonth.from(workEnd)); workMonth = workMonth.plusMonths(1)) {
+                LocalDate monthStart = workMonth.atDay(1).isBefore(t.entryDate()) ? t.entryDate() : workMonth.atDay(1);
+                LocalDate monthEnd = workMonth.equals(month) ? end : workMonth.atEndOfMonth();
+                var reference = workMonth.equals(month) ? periodInput : service.resolve(user, monthStart, monthEnd).orElse(null);
+                LocalDate coveredStart = workStart.isAfter(monthStart) ? workStart : monthStart;
+                LocalDate coveredEnd = workEnd.isBefore(monthEnd) ? workEnd : monthEnd;
+                service.requireHourlyAbsenceReview(user, coveredStart, coveredEnd, t, reference);
+                if (reference != null) {
+                    PayrollPeriodInputService.validate(reference.data(), t, monthStart, monthEnd);
+                    workInputs.add(reference);
+                }
+            }
+        }
+        var work = new WorkPeriod(workStart, workEnd, payoutDate, List.copyOf(workInputs));
+        var gross = PayrollGrossCalculator.calculateRollingHourly(t, workStart, workEnd, days, work.absencePayments());
+        return settle(user, start, end, resolved, days, gross, periodInput, false, provisional, openingVersionId, work);
+    }
+
+    private List<DailyTimeSummaryDTO> workDays(User user, LocalDate start, LocalDate end,
+            PayrollTermsService.Resolved resolved, boolean payout) {
+        var t = resolved.terms();
+        LocalDate timeStart = t.hourly() ? start.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) : start;
+        if (timeStart.isBefore(t.entryDate())) timeStart = t.entryDate();
+        if (timeStart.isBefore(start) && !terms.resolve(user, timeStart, end).versionId().equals(resolved.versionId())) {
+            throw new IllegalStateException("Stundenlohnregeln ändern innerhalb einer Abrechnungswoche. Die Woche muss gesondert aufgeteilt werden.");
+        }
+        for (var dated : employment.resolveUserSnapshotsForRange(user, timeStart, end).entrySet()) {
+            if (Boolean.TRUE.equals(dated.getValue().getIsHourly()) != t.hourly()) {
+                throw new IllegalStateException("Lohnart und historisches Arbeitszeitmodell stimmen nicht überein.");
+            }
+            if (payout && !t.hourly()) validateOvertimeContract(t, dated.getValue(), dated.getKey());
+        }
+        return tracking.getUserPeriodSummary(user, timeStart, end).getDailySummaries();
+    }
+
+    private Calculation settle(User user, LocalDate start, LocalDate end, PayrollTermsService.Resolved resolved,
+            List<DailyTimeSummaryDTO> days, PayrollGrossCalculator.Result gross, PayrollPeriodInputService.Reference periodInput,
+            boolean cashOnly, Map<Long, Payslip> provisional, Long openingVersionId, WorkPeriod workPeriod) {
+        var t = resolved.terms();
         var history = openingVersionId==null?ledger.before(user, resolved.terms(), start, provisional):ledger.before(user,resolved.terms(),start,provisional,openingVersionId);
         history.requireComplete();
         if(!cashOnly)gross = gross.withThirteenth(ledger.thirteenth(resolved.terms(), start, end, gross, history));
@@ -107,10 +192,10 @@ public class PayrollCalculationService {
             var applied=PayrollPaymentLedgerService.apply(plan,t,start,end,gross,cashOnly);
             var allocation=applied.remuneration().withAssessment(assessment);
             var deductions=tax.calculateAllocatedRun(user,applied.cash(),allocation,start,end,t,history,periodInput==null?null:periodInput.data());
-            return new Calculation(resolved.versionId(),t,start,end,days,applied.cash(),deductions.getEmployee(),deductions.getEmployer(),deductions.getConfigurationReference(),deductions.getSwissBasis(),deductions.getGermanBasis(),history.references(),null,periodInput,allocation);
+            return new Calculation(resolved.versionId(),t,start,end,days,applied.cash(),deductions.getEmployee(),deductions.getEmployer(),deductions.getConfigurationReference(),deductions.getSwissBasis(),deductions.getGermanBasis(),history.references(),null,periodInput,allocation,workPeriod);
         }
         var deductions = periodInput==null?tax.calculateRun(user, gross, start, end, resolved.terms(), history):tax.calculateRun(user,gross,start,end,resolved.terms(),history,periodInput.data());
-        return new Calculation(resolved.versionId(), resolved.terms(), start, end, days, gross, deductions.getEmployee(), deductions.getEmployer(), deductions.getConfigurationReference(), deductions.getSwissBasis(), deductions.getGermanBasis(), history.references(), null,periodInput);
+        return new Calculation(resolved.versionId(),t,start,end,days,gross,deductions.getEmployee(),deductions.getEmployer(),deductions.getConfigurationReference(),deductions.getSwissBasis(),deductions.getGermanBasis(),history.references(),null,periodInput,null,workPeriod);
     }
     public String snapshot(Calculation calculation) {
         try { return json.writeValueAsString(calculation); }
@@ -142,7 +227,7 @@ public class PayrollCalculationService {
             employee.keySet().removeIf(k->k.startsWith(tax.getKey()+" · ")&&!k.contains(" · Altperiode 2025-")); employee.put(tax.getKey(),tax.getValue().subtract(paid).doubleValue());
         }
         return new Calculation(c.rulesVersion(),c.terms(),c.periodStart(),c.periodEnd(),c.days(),c.gross(),Collections.unmodifiableMap(employee),c.employer(),
-                c.taxReference()+"; §41c/§42b Jahresausgleich 2026: "+annual,c.swissBasis(),c.germanBasis(),c.history(),c.correction(),c.periodInputs(),c.remuneration());
+                c.taxReference()+"; §41c/§42b Jahresausgleich 2026: "+annual,c.swissBasis(),c.germanBasis(),c.history(),c.correction(),c.periodInputs(),c.remuneration(),c.workPeriod());
     }
     private static void validateOvertimeContract(PayrollTerms rules, User historical, LocalDate date) {
         var agreed = rules.weeklyHours().multiply(java.math.BigDecimal.valueOf(60));
@@ -168,6 +253,20 @@ public class PayrollCalculationService {
     public void validateDraft(Payslip slip, Map<Long, Payslip> provisional) {
         if (!VERSION.equals(slip.getCalculationVersion()) || slip.getCalculationSnapshot() == null) throw new IllegalStateException("Dieser Entwurf stammt aus der alten Berechnung. Bitte einen neuen Entwurf mit den datierten Lohnregeln erstellen; der alte Entwurf wird nicht überschrieben.");
         var saved = ledger.read(slip);
+        if (saved.workPeriod() != null) {
+            var work = saved.workPeriod();
+            if (!Objects.equals(work.start(), slip.getWorkPeriodStart()) || !Objects.equals(work.end(), slip.getWorkPeriodEnd())
+                    || !Objects.equals(saved.periodStart(), slip.getPeriodStart()) || !Objects.equals(saved.periodEnd(), slip.getPeriodEnd())
+                    || !slip.isCorrection() && !Objects.equals(work.payoutDate(), slip.getPayoutDate())
+                    || slip.isPayoutOvertime() || slip.getOvertimeHours() != null && slip.getOvertimeHours() != 0.0) {
+                throw new IllegalStateException("Arbeitszeitraum und Lohnmonat stimmen nicht mit dem Stundenlohnentwurf überein.");
+            }
+            if (!work.end().isBefore(payrollToday())) {
+                throw new IllegalStateException("Der Stundenlohnentwurf kann frühestens am Tag nach dem letzten Arbeitstag freigegeben werden.");
+            }
+        } else if (slip.getWorkPeriodStart() != null || slip.getWorkPeriodEnd() != null) {
+            throw new IllegalStateException("Der Arbeitszeitraum fehlt im Berechnungsnachweis.");
+        }
         Calculation current;
         Payslip original = null, previous = null;
         if (slip.isCorrection()) {
@@ -178,9 +277,16 @@ public class PayrollCalculationService {
             if (!Objects.equals(slip.getSupersedesCorrectionId(), previous.isCorrection() ? previous.getId() : null)) throw new IllegalStateException("Korrekturverkettung stimmt nicht mit dem letzten Beleg überein.");
             Double hours = saved.correction().replacementOvertimeHours();
             int restored = effectiveOvertimeMinutes(original, previous);
-            current = calculate(slip.getUser(), slip.getPeriodStart(), slip.getPeriodEnd(), hours, hours != null && hours > 0, provisional, restored,saved.correction().openingVersionId()).withCorrection(saved.correction());
+            current = original.hasRollingWorkPeriod()
+                    ? calculateRollingHourly(slip.getUser(), original.getWorkPeriodStart(), original.getWorkPeriodEnd(),
+                            original.getPayoutDate(), provisional, saved.correction().openingVersionId())
+                    : calculate(slip.getUser(), slip.getPeriodStart(), slip.getPeriodEnd(), hours, hours != null && hours > 0,
+                            provisional, restored, saved.correction().openingVersionId());
+            current = current.withCorrection(saved.correction());
             current=applyYearAssignment(slip.getUser(),current,slip.getPayoutDate(),saved.correction().yearAssignment(),provisional);
-        } else current = calculate(slip.getUser(), slip.getPeriodStart(), slip.getPeriodEnd(), slip.getOvertimeHours(), slip.isPayoutOvertime());
+        } else current = slip.hasRollingWorkPeriod()
+                ? calculateRollingHourly(slip.getUser(), slip.getWorkPeriodStart(), slip.getWorkPeriodEnd(), slip.getPayoutDate())
+                : calculate(slip.getUser(), slip.getPeriodStart(), slip.getPeriodEnd(), slip.getOvertimeHours(), slip.isPayoutOvertime());
         try {
             if (!json.readTree(slip.getCalculationSnapshot()).equals(json.readTree(snapshot(current)))) throw new IllegalStateException("Zeitdaten oder Lohngrundlagen haben sich seit der Erstellung geändert. Bitte den Entwurf neu erstellen.");
         } catch (com.fasterxml.jackson.core.JsonProcessingException e) { throw new IllegalStateException("Berechnungsnachweis ist nicht lesbar.", e); }

@@ -252,6 +252,10 @@ public class PdfService {
             periodTable.setHorizontalAlignment(Element.ALIGN_LEFT);
             periodTable.addCell(cell(periodLabel, labelFont, true));
             periodTable.addCell(cell(ps.getPeriodStart() + " – " + ps.getPeriodEnd(), normalFont, false));
+            if (ps.hasRollingWorkPeriod()) {
+                periodTable.addCell(cell(en ? "Work period" : "Arbeitszeitraum", labelFont, true));
+                periodTable.addCell(cell(ps.getWorkPeriodStart() + " – " + ps.getWorkPeriodEnd(), normalFont, false));
+            }
             doc.add(periodTable);
             if (ps.isCorrection()) {
                 var saved = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules().readTree(ps.getCalculationSnapshot());

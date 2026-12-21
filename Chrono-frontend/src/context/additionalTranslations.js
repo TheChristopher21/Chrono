@@ -246,6 +246,10 @@ export const additionalTranslations = {
             "employerContributionsTotal": "Summe AG-Beitraege",
             "emptyView": "Keine Abrechnungen in dieser Ansicht.",
             "endDate": "Enddatum",
+            "stepHourlyWorkPeriod": "1. Arbeitszeitraum (Stundenlohn)",
+            "rollingHourlyMode": "Separaten Arbeitszeitraum verwenden",
+            "hourlyWorkPeriodHint": "Die Abrechnung verwendet die erfassten Arbeitszeiten im gewählten Zeitraum. Das Auszahlungsdatum ist erforderlich.",
+            "hourlyPayoutDateRequired": "Bitte ein Auszahlungsdatum angeben.",
             "generatePdf": "PDF generieren",
             "gross": "Brutto",
             "kpis": {
@@ -1196,6 +1200,10 @@ export const additionalTranslations = {
             "employerContributionsTotal": "Total AG contributions",
             "emptyView": "No billings in this view.",
             "endDate": "End date",
+            "stepHourlyWorkPeriod": "1. Work period (hourly pay)",
+            "rollingHourlyMode": "Use a separate work period",
+            "hourlyWorkPeriodHint": "The payslip uses recorded working time from the selected period. A payout date is required.",
+            "hourlyPayoutDateRequired": "Enter a payout date.",
             "generatePdf": "Generate PDF",
             "gross": "Gross",
             "kpis": {

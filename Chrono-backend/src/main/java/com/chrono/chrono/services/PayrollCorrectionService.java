@@ -52,6 +52,8 @@ public class PayrollCorrectionService {
         entities.refresh(user, LockModeType.PESSIMISTIC_WRITE);
         entities.refresh(selected, LockModeType.PESSIMISTIC_WRITE);
         if (!selected.isApproved() || selected.isCorrection()) throw new IllegalStateException("Den freigegebenen Originalbeleg zur Rückrechnung auswählen.");
+        if (selected.hasRollingWorkPeriod() && input.replacementOvertimeHours() != null && input.replacementOvertimeHours() > 0)
+            throw new IllegalArgumentException("Beim Stundenlohn werden die korrigierten Arbeitsstunden vergütet. Eine zusätzliche Zeitkontoauszahlung ist hier nicht möglich.");
         validateCorrectionDate(selected.getPeriodStart(), input.payoutDate(),input.yearAssignment());
         boolean financialOnly=ledger.latest(selected).getCalculationSnapshot()!=null||input.openingVersionId()!=null;
         var originals = ledger.originals(user).stream().filter(p -> p.getPeriodStart().getYear() == selected.getPeriodStart().getYear()
@@ -65,8 +67,13 @@ public class PayrollCorrectionService {
             Payslip previous = ledger.latest(original);
             int oldMinutes = calculations.effectiveOvertimeMinutes(original, previous);
             double hours = original.getId().equals(originalId) && input.replacementOvertimeHours() != null ? input.replacementOvertimeHours() : oldMinutes / 60.0;
-            var calculation = calculations.calculate(user, original.getPeriodStart(), original.getPeriodEnd(), hours, hours > 0, provisional, oldMinutes,input.openingVersionId())
-                    .withCorrection(new PayrollCalculationService.Correction(ledger.reference(original, previous), input.reason().strip(), hours,input.yearAssignment(),input.openingVersionId(),financialOnly));
+            var calculation = original.hasRollingWorkPeriod()
+                    ? calculations.calculateRollingHourly(user, original.effectiveWorkPeriodStart(), original.effectiveWorkPeriodEnd(),
+                            original.getPayoutDate(), provisional, input.openingVersionId())
+                    : calculations.calculate(user, original.getPeriodStart(), original.getPeriodEnd(), hours, hours > 0,
+                            provisional, oldMinutes, input.openingVersionId());
+            calculation = calculation.withCorrection(new PayrollCalculationService.Correction(ledger.reference(original, previous),
+                    input.reason().strip(), hours, input.yearAssignment(), input.openingVersionId(), financialOnly));
             if(input.payoutDate().getYear()!=selected.getPeriodStart().getYear()) {
                 LocalDate closing=calculation.terms().exitDate()!=null&&calculation.terms().exitDate().getYear()==selected.getPeriodStart().getYear()
                         ?calculation.terms().exitDate():LocalDate.of(selected.getPeriodStart().getYear(),12,31);
@@ -80,6 +87,8 @@ public class PayrollCorrectionService {
             String currency = original.getCurrency() != null ? original.getCurrency() : ("DE".equalsIgnoreCase(original.getUser().getCountry()) ? "EUR" : "CHF");
             if (!currency.equals(calculation.terms().currency())) throw new IllegalStateException("Eine Rückrechnung darf die Währung des Originalbelegs nicht ändern.");
             Payslip delta = new Payslip(); delta.setUser(user); delta.setPeriodStart(original.getPeriodStart()); delta.setPeriodEnd(original.getPeriodEnd());
+            delta.setWorkPeriodStart(original.getWorkPeriodStart());
+            delta.setWorkPeriodEnd(original.getWorkPeriodEnd());
             delta.setCorrectionOfId(original.getId()); delta.setSupersedesCorrectionId(previous.isCorrection() ? previous.getId() : null); delta.setCorrectionBatch(batch);
             delta.setCurrency(currency); delta.setCalculationVersion(PayrollCalculationService.VERSION); delta.setCalculationSnapshot(calculations.snapshot(calculation));
             delta.setPayoutDate(input.payoutDate()); delta.setBankAccount(user.getBankAccount()); delta.setSocialSecurityNumber(user.getSocialSecurityNumber());

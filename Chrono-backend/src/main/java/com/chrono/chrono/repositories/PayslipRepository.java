@@ -15,6 +15,14 @@ public interface PayslipRepository extends JpaRepository<Payslip, Long> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Payslip p where p.user = :user and p.approved = true order by p.id")
     List<Payslip> findApprovedForUpdate(@Param("user") User user);
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("""
+            select p from Payslip p
+            where p.user = :user and p.correctionOfId is null
+              and (:rolling = true or p.workPeriodStart is not null)
+            order by p.id
+            """)
+    List<Payslip> findOriginalsForWorkPeriodCheckForUpdate(@Param("user") User user, @Param("rolling") boolean rolling);
     List<Payslip> findByUser(User user);
     List<Payslip> findByUserAndApproved(User user, boolean approved);
     List<Payslip> findByApproved(boolean approved);

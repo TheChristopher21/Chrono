@@ -6,6 +6,7 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import org.junit.jupiter.api.Test;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.*;
@@ -74,6 +75,71 @@ class PayrollApprovalGuardTest {
         assertThrows(IllegalStateException.class, () -> guard.validate(List.of(a, b)));
         assertFalse(a.isApproved()); assertFalse(b.isApproved());
     }
+    @Test void rejectsSharedWorkDayAcrossDifferentPayrollMonths() {
+        Payslip november = draft(1);
+        rolling(november, 11, "2026-10-20", "2026-11-19");
+        november.setApproved(true);
+        Payslip december = draft(2);
+        rolling(december, 12, "2026-11-19", "2026-12-21");
+        when(slips.findOriginalsForWorkPeriodCheckForUpdate(december.getUser(), true)).thenReturn(List.of(november));
+        when(slips.findApprovedForUpdate(december.getUser())).thenReturn(List.of(november));
+
+        var creation = assertThrows(IllegalStateException.class, () -> guard.validateWorkPeriodForCreation(december));
+        var approval = assertThrows(IllegalStateException.class, () -> guard.validate(List.of(december)));
+        assertTrue(creation.getMessage().contains("Arbeitszeitraum"));
+        assertEquals(creation.getMessage(), approval.getMessage());
+
+        december.setWorkPeriodStart(LocalDate.of(2026, 11, 20));
+        assertDoesNotThrow(() -> guard.validateWorkPeriodForCreation(december));
+        assertDoesNotThrow(() -> guard.validate(List.of(december)));
+    }
+    @Test void rejectsTwoDraftsInTheSamePayrollMonthEvenWithDisjointWork() {
+        Payslip first = draft(1);
+        rolling(first, 12, "2026-11-20", "2026-11-30");
+        Payslip second = draft(2);
+        rolling(second, 12, "2026-12-01", "2026-12-21");
+        when(slips.findOriginalsForWorkPeriodCheckForUpdate(second.getUser(), true)).thenReturn(List.of(first));
+
+        var error = assertThrows(IllegalStateException.class, () -> guard.validateWorkPeriodForCreation(second));
+        assertTrue(error.getMessage().contains("Lohnmonat"));
+        assertTrue(error.getMessage().contains("Entwurf #1"));
+    }
+    @Test void rollingWorkMustAdjoinBothApprovedNeighborsWhenBackfilled() {
+        Payslip october = draft(1);
+        rolling(october, 10, "2026-09-20", "2026-10-20");
+        october.setApproved(true);
+        Payslip december = draft(3);
+        rolling(december, 12, "2026-11-21", "2026-12-21");
+        december.setApproved(true);
+        Payslip november = draft(2);
+        rolling(november, 11, "2026-10-22", "2026-11-19");
+        var neighbors = List.of(october, december);
+
+        assertTrue(PayrollApprovalGuard.workPeriodConflict(november, neighbors).contains("2026-10-21 beginnen"));
+        november.setWorkPeriodStart(LocalDate.of(2026, 10, 21));
+        assertTrue(PayrollApprovalGuard.workPeriodConflict(november, neighbors).contains("2026-11-20 enden"));
+        november.setWorkPeriodEnd(LocalDate.of(2026, 11, 20));
+        assertNull(PayrollApprovalGuard.workPeriodConflict(november, neighbors));
+    }
+    @Test void preservesOverlapRulesForOrdinaryDraftsAndDoesNotInferContinuityFromLegacyDates() {
+        Payslip legacy = draft(1);
+        legacy.setApproved(true);
+        Payslip ordinary = draft(2);
+        assertNull(PayrollApprovalGuard.workPeriodConflict(ordinary, List.of(legacy)));
+
+        Payslip firstRolling = draft(3);
+        rolling(firstRolling, 11, "2026-10-21", "2026-11-20");
+        assertNull(PayrollApprovalGuard.workPeriodConflict(firstRolling, List.of(legacy)));
+    }
+
+    private static void rolling(Payslip slip, int payrollMonth, String workStart, String workEnd) {
+        YearMonth month = YearMonth.of(2026, payrollMonth);
+        slip.setPeriodStart(month.atDay(1));
+        slip.setPeriodEnd(month.atEndOfMonth());
+        slip.setWorkPeriodStart(LocalDate.parse(workStart));
+        slip.setWorkPeriodEnd(LocalDate.parse(workEnd));
+    }
+
     @Test void rejectsAccumulatedOvertimeBeyondBalance() {
         Payslip a = draft(1); Payslip b = draft(2);
         a.setPeriodStart(LocalDate.of(2026, 8, 1)); a.setPeriodEnd(LocalDate.of(2026, 8, 31));

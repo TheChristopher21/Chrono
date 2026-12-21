@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -34,6 +35,15 @@ public class PayrollApprovalGuard {
         this.payslips = payslips;
         this.entities = entities;
         this.calculations = calculations; this.tracking = tracking;
+    }
+
+    /** Called while holding the employee lock, before saving a new original. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void validateWorkPeriodForCreation(Payslip slip) {
+        validateWorkPeriod(slip);
+        var originals = payslips.findOriginalsForWorkPeriodCheckForUpdate(slip.getUser(), slip.hasRollingWorkPeriod());
+        String conflict = workPeriodConflict(slip, originals);
+        if (conflict != null) throw new IllegalStateException(conflict);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -69,17 +79,32 @@ public class PayrollApprovalGuard {
         for (User user : lockedUsers.values()) {
             if (batch.stream().anyMatch(s -> !s.isApproved() && s.isPayoutOvertime() && Objects.equals(s.getUser().getId(), user.getId()))) tracking.rebuildUserBalance(user);
             List<Payslip> checked = new ArrayList<>(payslips.findApprovedForUpdate(user));
+            List<Payslip> workPlan = new ArrayList<>(checked);
+            batch.stream().filter(slip -> !slip.isApproved() && !slip.isCorrection() && Objects.equals(slip.getUser().getId(), user.getId()))
+                    .forEach(workPlan::add);
             Map<java.time.LocalDate, BigDecimal> requestedMinutesByAccount = new LinkedHashMap<>();
             Map<Long, Payslip> provisional = new LinkedHashMap<>();
             for (Payslip slip : batch.stream().sorted(Comparator.comparing(Payslip::getPeriodEnd, Comparator.nullsFirst(Comparator.naturalOrder()))).toList()) {
                 if (slip.isApproved() || !Objects.equals(slip.getUser().getId(), user.getId())) continue;
+                validateWorkPeriod(slip);
                 validateAmounts(slip);
                 if (slip.isCorrection()) calculations.validateDraft(slip, provisional); else calculations.validateDraft(slip);
                 PayrollReviewService.validatePeriod(slip.getPeriodStart(), slip.getPeriodEnd());
+                if (!slip.isCorrection()) {
+                    String conflict = workPeriodConflict(slip, workPlan, true);
+                    if (conflict != null) throw new IllegalStateException(conflict);
+                }
                 for (Payslip other : checked) {
-                    if (!Objects.equals(other.getId(), slip.getId()) && PayrollReviewService.overlaps(other, slip.getPeriodStart(), slip.getPeriodEnd())
-                            && !(slip.isCorrection() && (Objects.equals(other.getId(), slip.getCorrectionOfId()) || Objects.equals(other.getCorrectionOfId(), slip.getCorrectionOfId())))) {
+                    if (Objects.equals(other.getId(), slip.getId()) || slip.isCorrection()
+                            && (Objects.equals(other.getId(), slip.getCorrectionOfId()) || Objects.equals(other.getCorrectionOfId(), slip.getCorrectionOfId()))) {
+                        continue;
+                    }
+                    if (PayrollReviewService.overlaps(other, slip.getPeriodStart(), slip.getPeriodEnd())) {
                         throw new IllegalStateException("Abrechnung #" + slip.getId() + " überschneidet sich mit Abrechnung #" + other.getId() + ". Bitte zuerst den Korrekturfall klären.");
+                    }
+                    if (rollingWorkPeriodsOverlap(slip, other)) {
+                        throw new IllegalStateException("Der Arbeitszeitraum von Abrechnung #" + slip.getId()
+                                + " überschneidet sich mit Abrechnung #" + other.getId() + ".");
                     }
                 }
                 checked.add(slip);
@@ -103,6 +128,57 @@ public class PayrollApprovalGuard {
                 throw new IllegalStateException("Die Überstundenauszahlung übersteigt den aktuell verfügbaren Saldo.");
             }
         }
+    }
+
+    private static void validateWorkPeriod(Payslip slip) {
+        if (slip.getWorkPeriodStart() != null || slip.getWorkPeriodEnd() != null) {
+            PayrollReviewService.validatePeriod(slip.getWorkPeriodStart(), slip.getWorkPeriodEnd());
+        }
+    }
+
+    static String workPeriodConflict(Payslip candidate, List<Payslip> originals) {
+        return workPeriodConflict(candidate, originals, false);
+    }
+
+    private static String workPeriodConflict(Payslip candidate, List<Payslip> originals, boolean includeBatchDrafts) {
+        boolean rolling = candidate.hasRollingWorkPeriod();
+        Payslip earlier = null;
+        Payslip later = null;
+        for (Payslip other : originals) {
+            if (other.isCorrection() || candidate == other || candidate.getId() != null && candidate.getId().equals(other.getId())) continue;
+            if (rolling || other.hasRollingWorkPeriod()) {
+                String document = (other.isApproved() ? "der freigegebenen Abrechnung #" : "dem Entwurf #") + other.getId();
+                if (rollingWorkPeriodsOverlap(candidate, other)) return "Der Arbeitszeitraum überschneidet sich mit " + document + ".";
+                if (PayrollReviewService.overlaps(other, candidate.getPeriodStart(), candidate.getPeriodEnd()))
+                    return "Der Lohnmonat überschneidet sich mit " + document + ".";
+            }
+            if (!rolling || !other.isApproved() && !includeBatchDrafts || other.getPeriodStart() == null || other.getPeriodEnd() == null) continue;
+            if (other.getPeriodEnd().isBefore(candidate.getPeriodStart())
+                    && (earlier == null || other.getPeriodEnd().isAfter(earlier.getPeriodEnd()))) earlier = other;
+            if (other.getPeriodStart().isAfter(candidate.getPeriodEnd())
+                    && (later == null || other.getPeriodStart().isBefore(later.getPeriodStart()))) later = other;
+        }
+        if (earlier != null && earlier.hasRollingWorkPeriod()) {
+            LocalDate requiredStart = earlier.effectiveWorkPeriodEnd().plusDays(1);
+            if (!requiredStart.equals(candidate.effectiveWorkPeriodStart()))
+                return "Der Arbeitszeitraum muss am " + requiredStart + " beginnen, am Tag nach Abrechnung #" + earlier.getId() + ".";
+        }
+        if (later != null && later.hasRollingWorkPeriod()) {
+            LocalDate requiredEnd = later.effectiveWorkPeriodStart().minusDays(1);
+            if (!requiredEnd.equals(candidate.effectiveWorkPeriodEnd()))
+                return "Der Arbeitszeitraum muss am " + requiredEnd + " enden, am Tag vor Abrechnung #" + later.getId() + ".";
+        }
+        return null;
+    }
+
+    static boolean rollingWorkPeriodsOverlap(Payslip first, Payslip second) {
+        if (!first.hasRollingWorkPeriod() && !second.hasRollingWorkPeriod()) return false;
+        LocalDate firstStart = first.effectiveWorkPeriodStart();
+        LocalDate firstEnd = first.effectiveWorkPeriodEnd();
+        LocalDate secondStart = second.effectiveWorkPeriodStart();
+        LocalDate secondEnd = second.effectiveWorkPeriodEnd();
+        return firstStart != null && firstEnd != null && secondStart != null && secondEnd != null
+                && !firstStart.isAfter(secondEnd) && !secondStart.isAfter(firstEnd);
     }
 
     public static void validateAmounts(Payslip slip) {

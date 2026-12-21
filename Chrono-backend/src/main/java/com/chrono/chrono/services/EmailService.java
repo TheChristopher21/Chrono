@@ -86,7 +86,7 @@ public class EmailService {
         msg.setFrom("siefertchristopher@chrono-logisch.ch");
         msg.setTo(user.getEmail());
         msg.setSubject("Neue Gehaltsabrechnung bereit");
-        msg.setText("Ihre Abrechnung vom " + payslip.getPeriodStart() + " bis " + payslip.getPeriodEnd() + " ist erstellt.");
+        msg.setText("Ihre Abrechnung vom " + payslip.effectiveWorkPeriodStart() + " bis " + payslip.effectiveWorkPeriodEnd() + " ist erstellt.");
         sendSafely(msg, "payslip-generated");
     }
 
@@ -97,7 +97,7 @@ public class EmailService {
         msg.setFrom("siefertchristopher@chrono-logisch.ch");
         msg.setTo(user.getEmail());
         msg.setSubject("Gehaltsabrechnung freigegeben");
-        msg.setText("Ihre Abrechnung vom " + payslip.getPeriodStart() + " bis " + payslip.getPeriodEnd() + " wurde freigegeben.");
+        msg.setText("Ihre Abrechnung vom " + payslip.effectiveWorkPeriodStart() + " bis " + payslip.effectiveWorkPeriodEnd() + " wurde freigegeben.");
         sendSafely(msg, "payslip-approved");
     }
 

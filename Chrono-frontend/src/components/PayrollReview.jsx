@@ -1,25 +1,28 @@
 import { useEffect, useState } from 'react';
 import api from '../utils/api';
+import { isPayrollRequestValid, payrollReviewKey } from '../utils/payrollPeriods';
 
 const minutes = value => Number.isFinite(value)
   ? `${value < 0 ? '−' : ''}${Math.floor(Math.abs(value) / 60)}:${String(Math.abs(value) % 60).padStart(2, '0')}` : '–';
 
-export default function PayrollReview({ userId, start, end, t, onResult }) {
-  const key = `${userId}:${start}:${end}`;
-  const valid = Boolean(userId && start && end && start <= end);
+export default function PayrollReview({ userId, start, end, rollingHourly = false, payoutDate, t, onResult }) {
+  const key = payrollReviewKey({ userId, start, end, rollingHourly, payoutDate });
+  const valid = isPayrollRequestValid({ userId, start, end, payoutDate }, rollingHourly);
   const [result, setResult] = useState(null);
   useEffect(() => {
     if (!valid) return undefined;
     let active = true;
-    api.get('/api/payslips/admin/review', { params: { userId, start, end } })
+    const params = { userId, start, end, ...(rollingHourly && { rollingHourly, payoutDate }) };
+    api.get('/api/payslips/admin/review', { params })
       .then(({ data }) => {
         if (!Array.isArray(data?.issues) || !Array.isArray(data?.days)) throw new Error('Invalid review');
         if (active) { const value={ key, data }; setResult(value); onResult?.(value); }
       })
       .catch(() => { if (active) { const value={ key, error: true }; setResult(value); onResult?.(value); } });
     return () => { active = false; };
-  }, [key, valid, userId, start, end, onResult]);
+  }, [key, valid, userId, start, end, rollingHourly, payoutDate, onResult]);
 
+  if (rollingHourly && !payoutDate) return <p role="alert">{t('adminPayslips.hourlyPayoutDateRequired', 'Bitte ein Auszahlungsdatum angeben.')}</p>;
   if (!valid) return <p role="alert">{t('payrollReview.choosePeriod', 'Bitte Mitarbeitende und einen gültigen Zeitraum auswählen.')}</p>;
   if (result?.key !== key) return <p role="status">{t('payrollReview.loading', 'Zeitdaten und Abrechnungsgrundlagen werden geprüft …')}</p>;
   if (result.error) return <p role="alert">{t('payrollReview.failed', 'Die Prüfung konnte nicht geladen werden. Es wird kein geschätzter Nettolohn angezeigt.')}</p>;

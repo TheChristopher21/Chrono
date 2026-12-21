@@ -19,6 +19,10 @@ public class Payslip {
 
     private LocalDate periodStart;
     private LocalDate periodEnd;
+    @Column(name = "work_period_start")
+    private LocalDate workPeriodStart;
+    @Column(name = "work_period_end")
+    private LocalDate workPeriodEnd;
     private Double grossSalary;
     private Double deductions;
     private Double netSalary;
@@ -81,6 +85,13 @@ public class Payslip {
 
     public LocalDate getPeriodEnd() { return periodEnd; }
     public void setPeriodEnd(LocalDate periodEnd) { this.periodEnd = periodEnd; }
+    public LocalDate getWorkPeriodStart() { return workPeriodStart; }
+    public void setWorkPeriodStart(LocalDate workPeriodStart) { this.workPeriodStart = workPeriodStart; }
+    public LocalDate getWorkPeriodEnd() { return workPeriodEnd; }
+    public void setWorkPeriodEnd(LocalDate workPeriodEnd) { this.workPeriodEnd = workPeriodEnd; }
+    public boolean hasRollingWorkPeriod() { return workPeriodStart != null && workPeriodEnd != null; }
+    public LocalDate effectiveWorkPeriodStart() { return workPeriodStart == null ? periodStart : workPeriodStart; }
+    public LocalDate effectiveWorkPeriodEnd() { return workPeriodEnd == null ? periodEnd : workPeriodEnd; }
 
     public Double getGrossSalary() { return grossSalary; }
     public void setGrossSalary(Double grossSalary) { this.grossSalary = grossSalary; }

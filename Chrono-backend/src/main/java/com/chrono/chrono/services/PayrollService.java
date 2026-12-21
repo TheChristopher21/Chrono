@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 @Service
@@ -88,6 +89,20 @@ public class PayrollService {
 
     @Transactional
     public Payslip generatePayslip(Long userId, LocalDate start, LocalDate end, LocalDate payoutDate, Double overtimeHours, boolean payoutOvertime) {
+        return generatePayslip(userId, start, end, payoutDate, overtimeHours, payoutOvertime, false);
+    }
+
+    @Transactional
+    public Payslip generateRollingHourlyPayslip(Long userId, LocalDate workStart, LocalDate workEnd, LocalDate payoutDate,
+            Double overtimeHours, boolean payoutOvertime) {
+        if (payoutOvertime || overtimeHours != null && overtimeHours != 0.0) {
+            throw new IllegalArgumentException("Gearbeitete Stunden werden bereits als Stundenlohn vergütet.");
+        }
+        return generatePayslip(userId, workStart, workEnd, payoutDate, null, false, true);
+    }
+
+    private Payslip generatePayslip(Long userId, LocalDate start, LocalDate end, LocalDate payoutDate,
+            Double overtimeHours, boolean payoutOvertime, boolean rollingHourly) {
         PayrollReviewService.validatePeriod(start, end);
         if (payoutOvertime && (overtimeHours == null || !Double.isFinite(overtimeHours) || overtimeHours <= 0)) {
             throw new IllegalArgumentException("Bitte eine positive, endliche Anzahl Überstunden angeben.");
@@ -98,7 +113,8 @@ public class PayrollService {
             user=userRepository.findByIdForUpdate(userId).orElseThrow();
             entities.refresh(user,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
         } else user=userRepository.findById(userId).orElseThrow();
-        var calculation = calculations.calculate(user, start, end, overtimeHours, payoutOvertime);
+        var calculation = rollingHourly ? calculations.calculateRollingHourly(user, start, end, payoutDate)
+                : calculations.calculate(user, start, end, overtimeHours, payoutOvertime);
         double basePay = calculation.gross().base().doubleValue();
         double overtimePay = calculation.gross().premium().doubleValue();
         double manualOvertimePay = calculation.gross().payout().doubleValue();
@@ -110,8 +126,13 @@ public class PayrollService {
         double employer = res.getEmployerTotal();
         Payslip ps = new Payslip();
         ps.setUser(user);
-        ps.setPeriodStart(start);
-        ps.setPeriodEnd(end);
+        ps.setPeriodStart(calculation.periodStart());
+        ps.setPeriodEnd(calculation.periodEnd());
+        if (rollingHourly) {
+            ps.setWorkPeriodStart(start);
+            ps.setWorkPeriodEnd(end);
+        }
+        approvalGuard.validateWorkPeriodForCreation(ps);
         // JPA @Version is the optimistic-lock token, not a payroll revision counter.
         ps.setCurrency(calculation.terms().currency());
         ps.setCalculationVersion(PayrollCalculationService.VERSION);
@@ -141,7 +162,7 @@ public class PayrollService {
             ps.getEmployerContribList().add(new PayComponent(entry.getKey(), entry.getValue()));
         }
         ps.setEmployerContributions(employer);
-        if (payoutDate != null && calculation.gross().thirteenthAmount().signum() > 0 && !java.time.YearMonth.from(payoutDate).equals(java.time.YearMonth.from(end)))
+        if (payoutDate != null && calculation.gross().thirteenthAmount().signum() > 0 && !java.time.YearMonth.from(payoutDate).equals(java.time.YearMonth.from(ps.getPeriodEnd())))
             throw new IllegalArgumentException("Der 13. Monatslohn muss im Abrechnungsmonat ausbezahlt werden. Spätere Nachzahlungen als Rückrechnung zuordnen.");
         if (payoutDate != null) {
             ps.setPayoutDate(payoutDate);
@@ -170,10 +191,10 @@ public class PayrollService {
         List<Payslip> list = payslipRepository.findByUserAndApproved(user, true);
 
         if (start != null) {
-            list = list.stream().filter(ps -> !ps.getPeriodEnd().isBefore(start)).toList();
+            list = list.stream().filter(ps -> !ps.effectiveWorkPeriodEnd().isBefore(start)).toList();
         }
         if (end != null) {
-            list = list.stream().filter(ps -> !ps.getPeriodStart().isAfter(end)).toList();
+            list = list.stream().filter(ps -> !ps.effectiveWorkPeriodStart().isAfter(end)).toList();
         }
 
         return list;
@@ -369,10 +390,10 @@ public class PayrollService {
             }).toList();
         }
         if (start != null) {
-            list = list.stream().filter(ps -> !ps.getPeriodEnd().isBefore(start)).toList();
+            list = list.stream().filter(ps -> !ps.effectiveWorkPeriodEnd().isBefore(start)).toList();
         }
         if (end != null) {
-            list = list.stream().filter(ps -> !ps.getPeriodStart().isAfter(end)).toList();
+            list = list.stream().filter(ps -> !ps.effectiveWorkPeriodStart().isAfter(end)).toList();
         }
         return list.stream().map(PayslipDTO::new).toList();
 
@@ -421,6 +442,9 @@ public class PayrollService {
     public void setPayoutDate(Long payslipId, LocalDate payoutDate) {
         Payslip ps = payslipRepository.findById(payslipId).orElseThrow();
         if (ps.isApproved()) throw new IllegalStateException("Das Auszahlungsdatum einer freigegebenen Abrechnung darf nicht nachträglich verändert werden.");
+        if (ps.hasRollingWorkPeriod() && !ps.isCorrection() && !Objects.equals(payoutDate, ps.getPayoutDate())) {
+            throw new IllegalArgumentException("Für ein anderes Auszahlungsdatum einen neuen Stundenlohnentwurf erstellen.");
+        }
         if (!ps.isCorrection() && ps.getEarnings().stream().anyMatch(c -> "Thirteenth salary".equals(c.getType()))
                 && (payoutDate == null || !java.time.YearMonth.from(payoutDate).equals(java.time.YearMonth.from(ps.getPeriodEnd()))))
             throw new IllegalArgumentException("Der 13. Monatslohn muss im Abrechnungsmonat ausbezahlt werden.");
