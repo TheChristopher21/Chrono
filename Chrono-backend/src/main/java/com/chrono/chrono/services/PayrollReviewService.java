@@ -2,6 +2,7 @@ package com.chrono.chrono.services;
 
 import com.chrono.chrono.dto.DailyTimeSummaryDTO;
 import com.chrono.chrono.dto.PayrollReviewDTO;
+import com.chrono.chrono.dto.PayrollReviewDTO.RecordedPayout;
 import com.chrono.chrono.entities.Payslip;
 import com.chrono.chrono.entities.User;
 import com.chrono.chrono.repositories.PayslipRepository;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -46,11 +48,20 @@ public class PayrollReviewService {
 
     @Transactional(readOnly = true)
     public PayrollReviewDTO reviewHoursClosing(User user, LocalDate start, LocalDate end) {
+        return reviewHoursClosing(user, start, end, null);
+    }
+
+    @Transactional(readOnly = true)
+    public PayrollReviewDTO reviewRecordedHoursPayout(User user, LocalDate start, LocalDate end, LocalDate payoutDate, BigDecimal amount) {
+        return reviewHoursClosing(user, start, end, PayrollCalculationService.recordedHoursPayout(user, end, payoutDate, amount));
+    }
+
+    private PayrollReviewDTO reviewHoursClosing(User user, LocalDate start, LocalDate end, RecordedPayout recorded) {
         validatePeriod(start, end);
         List<PayrollReviewDTO.Issue> issues = new ArrayList<>();
         int minutes = 0;
         try {
-            var closing = calculations.calculateHoursClosing(user, start, end);
+            var closing = calculations.calculateHoursClosing(user, start, end, recorded);
             minutes = closing.minutes();
             calculations.requireUnsettledHours(user, end, minutes);
         } catch (IllegalArgumentException | IllegalStateException | org.springframework.web.server.ResponseStatusException exception) {
@@ -62,7 +73,7 @@ public class PayrollReviewService {
         String conflict = PayrollApprovalGuard.workPeriodConflict(proposed, payslips.findByUser(user));
         if (conflict != null) add(issues, "WORK_PERIOD_CONFLICT", "BLOCKER", conflict, null, null);
         return new PayrollReviewDTO(user.getId(), start, end, minutes, 0, minutes, List.of(), List.copyOf(issues),
-                issues.stream().noneMatch(issue -> "BLOCKER".equals(issue.severity())), false);
+                issues.stream().noneMatch(issue -> "BLOCKER".equals(issue.severity())), false, recorded);
     }
 
     private PayrollReviewDTO review(User user, LocalDate start, LocalDate end, LocalDate payoutDate, boolean rollingHourly) {

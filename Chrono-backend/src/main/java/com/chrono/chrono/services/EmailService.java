@@ -96,8 +96,13 @@ public class EmailService {
         SimpleMailMessage msg = new SimpleMailMessage();
         msg.setFrom("siefertchristopher@chrono-logisch.ch");
         msg.setTo(user.getEmail());
-        msg.setSubject(payslip.isHoursOnly() ? "Stundenabschluss freigegeben" : "Gehaltsabrechnung freigegeben");
+        String subject = payslip.isHoursOnly() ? "Stundenabschluss freigegeben" : "Gehaltsabrechnung freigegeben";
         String document = payslip.isHoursOnly() ? "Ihr Stundenabschluss" : "Ihre Abrechnung";
+        if (payslip.isRecordedHoursPayout()) {
+            subject = "Beleg zur Stundenauszahlung freigegeben";
+            document = "Ihr Beleg zur Stundenauszahlung";
+        }
+        msg.setSubject(subject);
         msg.setText(document + " vom " + payslip.effectiveWorkPeriodStart() + " bis " + payslip.effectiveWorkPeriodEnd() + " wurde freigegeben.");
         sendSafely(msg, "payslip-approved");
     }

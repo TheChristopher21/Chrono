@@ -6,6 +6,7 @@ import com.chrono.chrono.services.payroll.*;
 import com.chrono.chrono.dto.TimePeriodSummaryDTO;
 import com.chrono.chrono.dto.CorrectionImpactDTO;
 import com.chrono.chrono.dto.DailyTimeSummaryDTO;
+import com.chrono.chrono.dto.PayslipDTO;
 import com.chrono.chrono.dto.TimeTrackingEntryDTO;
 import com.chrono.chrono.services.accounting.AccountingService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -277,6 +278,82 @@ class PayrollCorrectionIntegrationTest {
 
         assertThrows(IllegalStateException.class, () -> payroll.generateHoursClosing(userId, today, today));
         assertEquals(2, slips.count());
+    }
+
+    @Test void recordedHoursPayoutPreservesEarlierHoursClosingsAndStaysOutOfFinancialPayroll() {
+        var earlierStart = LocalDate.of(2026, 11, 20);
+        var earlierEnd = LocalDate.of(2026, 12, 19);
+        var start = earlierEnd.plusDays(1);
+        var end = start.plusDays(1);
+        var payoutDate = end.plusDays(3);
+        var amount = new BigDecimal("73.25");
+        user.setIsHourly(true);
+        users.saveAndFlush(user);
+        var userId = user.getId();
+        doReturn(end).when(calculations).payrollToday();
+        when(tracking.getUnsettledHourlyMinutes(any(), any())).thenReturn(960);
+        var days = List.of(workedDay(earlierEnd, 501L, 502L, 8), workedDay(start, 503L, 504L, 8), workedDay(end, 505L, 506L, 8));
+        when(tracking.getUserPeriodSummary(any(), any(), any())).thenAnswer(args -> {
+            LocalDate from = args.getArgument(1);
+            LocalDate through = args.getArgument(2);
+            var included = days.stream().filter(day -> !day.getDate().isBefore(from) && !day.getDate().isAfter(through)).toList();
+            int minutes = included.stream().mapToInt(DailyTimeSummaryDTO::getWorkedMinutes).sum();
+            return new TimePeriodSummaryDTO("fixture", from, through, minutes, 0, 0, minutes, 960, included);
+        });
+        var earlier = payroll.generateHoursClosing(userId, earlierStart, earlierEnd);
+        payroll.approvePayslip(earlier.getId(), "Earlier hours verified");
+        var earlierFingerprint = fingerprint(earlier);
+
+        var draft = payroll.generateRecordedHoursPayout(userId, start, end, payoutDate, amount);
+        assertTrue(draft.isHoursOnly());
+        assertTrue(draft.isRecordedHoursPayout());
+        assertFalse(draft.isApproved());
+        assertEquals(960, draft.getSettledWorkMinutes());
+        var snapshot = draft.getCalculationSnapshot();
+        assertNotNull(snapshot);
+        payroll.approvePayslip(draft.getId(), "Recorded payout verified");
+        payroll.approvePayslip(draft.getId(), "Repeated approval");
+
+        entities.flush();
+        entities.clear();
+        var previous = slips.findById(earlier.getId()).orElseThrow();
+        var recorded = slips.findById(draft.getId()).orElseThrow();
+        var dto = new PayslipDTO(recorded);
+        assertEquals(earlierFingerprint, fingerprint(previous));
+        assertFalse(previous.isRecordedHoursPayout());
+        assertTrue(dto.isApproved());
+        assertTrue(dto.isHoursOnly());
+        assertEquals(start, dto.getWorkPeriodStart());
+        assertEquals(end, dto.getWorkPeriodEnd());
+        assertEquals(payoutDate, dto.getPayoutDate());
+        assertEquals(0, amount.compareTo(dto.getRecordedPayoutAmount()));
+        assertEquals(0.0, dto.getGrossSalary());
+        assertEquals(0.0, dto.getNetSalary());
+        assertEquals(snapshot, recorded.getCalculationSnapshot());
+        assertTrue(ledger.originals(recorded.getUser()).isEmpty());
+        var approved = slips.findByUser(recorded.getUser()).stream().filter(Payslip::isApproved).toList();
+        assertEquals(1L, approved.stream().filter(Payslip::isRecordedHoursPayout).count());
+        assertEquals(1440, approved.stream().mapToInt(Payslip::getSettledWorkMinutes).sum());
+        verify(pdf).generatePayslipPdf(argThat(Payslip::isRecordedHoursPayout));
+        verifyNoInteractions(terms, configuration, accounting);
+
+        assertThrows(IllegalStateException.class,
+                () -> payroll.generateRecordedHoursPayout(userId, start, end, payoutDate, amount));
+        assertEquals(2, slips.count());
+    }
+
+    @Test void recordedHoursPayoutRejectsADateBeforeTheCutoffAndANegativeAmount() {
+        var start = LocalDate.of(2026, 12, 20);
+        var end = start.plusDays(1);
+        user.setIsHourly(true);
+        users.saveAndFlush(user);
+        var userId = user.getId();
+
+        assertThrows(IllegalArgumentException.class,
+                () -> payroll.generateRecordedHoursPayout(userId, start, end, start, new BigDecimal("73.25")));
+        assertThrows(IllegalArgumentException.class,
+                () -> payroll.generateRecordedHoursPayout(userId, start, end, end, new BigDecimal("-73.25")));
+        assertEquals(0, slips.count());
     }
 
     @Test void externalExportIsRetryableAndConfirmationDoesNotCreateOrModifyPayrollDocuments() {

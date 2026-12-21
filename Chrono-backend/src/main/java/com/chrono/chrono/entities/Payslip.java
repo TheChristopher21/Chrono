@@ -2,6 +2,7 @@ package com.chrono.chrono.entities;
 
 import jakarta.persistence.*;
 import jakarta.persistence.Convert;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +35,8 @@ public class Payslip {
     private boolean payoutOvertime = false;
     @Column(name = "settled_work_minutes")
     private Integer settledWorkMinutes;
+    @Column(name = "recorded_payout_amount", precision = 15, scale = 2)
+    private BigDecimal recordedPayoutAmount;
 
     @ElementCollection
     @CollectionTable(name = "payslip_earnings", joinColumns = @JoinColumn(name = "payslip_id"))
@@ -124,6 +127,9 @@ public class Payslip {
     public Integer getSettledWorkMinutes() { return settledWorkMinutes; }
     public void setSettledWorkMinutes(Integer settledWorkMinutes) { this.settledWorkMinutes = settledWorkMinutes; }
     public boolean isHoursOnly() { return settledWorkMinutes != null; }
+    public BigDecimal getRecordedPayoutAmount() { return recordedPayoutAmount; }
+    public void setRecordedPayoutAmount(BigDecimal recordedPayoutAmount) { this.recordedPayoutAmount = recordedPayoutAmount; }
+    public boolean isRecordedHoursPayout() { return recordedPayoutAmount != null; }
 
     public List<PayComponent> getEarnings() { return earnings; }
     public void setEarnings(List<PayComponent> earnings) { this.earnings = earnings; }

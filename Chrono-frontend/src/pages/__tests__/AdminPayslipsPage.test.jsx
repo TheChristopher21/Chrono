@@ -291,17 +291,12 @@ describe('AdminPayslipsPage', () => {
     await screen.findByText('Anna Offen');
     await user.click(screen.getByRole('button', { name: '+ Neue Abrechnung' }));
     const section = within(screen.getByRole('region', { name: 'Neue Lohnabrechnung erstellen' }));
-    const employee = section.getByLabelText('Mitarbeiter');
-    await user.selectOptions(employee, '101');
-    await user.click(section.getByLabelText('Ueberstunden auszahlen'));
-    await user.type(section.getByLabelText('Ueberstunden (Std:Min.)'), '16:54');
-    await user.selectOptions(employee, '104');
+    await user.selectOptions(section.getByLabelText('Mitarbeiter'), '104');
     fireEvent.change(section.getByLabelText('Startdatum'), { target: { value: '2026-11-20' } });
     fireEvent.change(section.getByLabelText('Enddatum'), { target: { value: '2026-12-21' } });
 
-    const rollingMode = section.getByLabelText('Separaten Arbeitszeitraum verwenden');
-    expect(rollingMode).toBeChecked();
-    expect(section.queryByLabelText('Ueberstunden auszahlen')).not.toBeInTheDocument();
+    expect(section.queryByLabelText('Separaten Arbeitszeitraum verwenden')).not.toBeInTheDocument();
+    expect(section.getByLabelText('Ueberstunden auszahlen')).not.toBeChecked();
     const create = section.getByRole('button', { name: 'Abrechnung erstellen' });
     expect(create).toBeDisabled();
     await user.click(section.getByRole('button', { name: 'Vorschau berechnen' }));
@@ -337,12 +332,7 @@ describe('AdminPayslipsPage', () => {
     await user.selectOptions(section.getByLabelText('Mitarbeiter'), '104');
     fireEvent.change(section.getByLabelText('Startdatum'), { target: { value: '2026-08-01' } });
     fireEvent.change(section.getByLabelText('Enddatum'), { target: { value: '2026-08-31' } });
-    const rollingMode = section.getByLabelText('Separaten Arbeitszeitraum verwenden');
-    expect(rollingMode).not.toBeChecked();
-    await user.click(rollingMode);
-    expect(section.getByLabelText('Auszahlung')).toBeRequired();
-    await user.click(rollingMode);
-    expect(section.getByLabelText('Ueberstunden auszahlen')).toBeInTheDocument();
+    expect(section.getByLabelText('Ueberstunden auszahlen')).not.toBeChecked();
     expect(section.getByLabelText('Auszahlung')).not.toBeRequired();
     await user.click(section.getByRole('button', { name: 'Abrechnung erstellen' }));
     expect(apiMock.post).toHaveBeenCalledWith('/api/payslips/generate', null, {
@@ -357,14 +347,14 @@ describe('AdminPayslipsPage', () => {
     });
   });
 
-  it('switches explicitly from a blocked financial preview to an hours-only draft', async () => {
+  it('records the confirmed hourly payout and refreshes the preview when the amount changes', async () => {
     const previous = apiMock.get.getMockImplementation();
     let resolveReview;
     const financialError = 'Für diesen Zeitraum fehlen bestätigte Schweizer Lohnregeln.';
     apiMock.post.mockRejectedValueOnce({ response: { data: { message: financialError } } });
     apiMock.get.mockImplementation((url, options) => {
       if (url !== '/api/payslips/admin/review') return previous(url, options);
-      if (options.params.hoursOnly) return new Promise(resolve => { resolveReview = resolve; });
+      if (options.params.recordedPayoutAmount) return new Promise(resolve => { resolveReview = resolve; });
       return Promise.resolve({ data: {
         ready: false,
         days: [],
@@ -377,17 +367,13 @@ describe('AdminPayslipsPage', () => {
     await user.click(screen.getByRole('button', { name: '+ Neue Abrechnung' }));
     const wizard = screen.getByRole('region', { name: 'Neue Lohnabrechnung erstellen' });
     const section = within(wizard);
-    const employee = section.getByLabelText('Mitarbeiter');
-    await user.selectOptions(employee, '101');
-    expect(section.queryByLabelText('Nur Stunden abschliessen')).not.toBeInTheDocument();
-    await user.click(section.getByLabelText('Ueberstunden auszahlen'));
-    await user.selectOptions(employee, '104');
+    await user.selectOptions(section.getByLabelText('Mitarbeiter'), '104');
     fireEvent.change(section.getByLabelText('Startdatum'), { target: { value: '2026-11-20' } });
     fireEvent.change(section.getByLabelText('Enddatum'), { target: { value: '2026-12-21' } });
     fireEvent.change(section.getByLabelText('Auszahlung'), { target: { value: '2026-12-24' } });
-    const mode = section.getByLabelText('Nur Stunden abschliessen');
+    const mode = section.getByLabelText('Ueberstunden auszahlen');
     expect(mode).not.toBeChecked();
-    expect(section.queryByText(/das bisherige Enddatum als neues Startdatum wählen/)).not.toBeInTheDocument();
+    expect(section.queryByLabelText('Nur Stunden abschliessen')).not.toBeInTheDocument();
     await user.click(section.getByRole('button', { name: 'Abrechnung erstellen' }));
     expect(await section.findByRole('alert')).toHaveTextContent(financialError);
     await user.click(section.getByRole('button', { name: 'Vorschau berechnen' }));
@@ -395,17 +381,42 @@ describe('AdminPayslipsPage', () => {
     expect(section.getByRole('button', { name: 'Abrechnung erstellen' })).toBeDisabled();
 
     await user.click(mode);
-    expect(section.getByText(/das bisherige Enddatum als neues Startdatum wählen/)).toBeInTheDocument();
-    expect(section.queryByLabelText('Auszahlung')).not.toBeInTheDocument();
-    expect(section.queryByLabelText('Ueberstunden auszahlen')).not.toBeInTheDocument();
+    const payoutDate = section.getByLabelText('Auszahlungsdatum');
+    expect(payoutDate).toHaveValue('2026-12-24');
+    expect(section.queryByLabelText('Ueberstunden (Std:Min.)')).not.toBeInTheDocument();
     expect(section.queryByText('Bestätigte Lohnregeln fehlen.')).not.toBeInTheDocument();
     expect(section.queryByText(financialError)).not.toBeInTheDocument();
-    const params = { userId: '104', start: '2026-11-20', end: '2026-12-21', hoursOnly: true };
-    expect(apiMock.get).toHaveBeenLastCalledWith('/api/payslips/admin/review', { params });
-    const create = section.getByRole('button', { name: 'Stundenabschluss erstellen' });
+    const amount = section.getByLabelText('Auszahlungsbetrag');
+    const create = section.getByRole('button', { name: 'Stundenauszahlung erfassen' });
     expect(create).toBeDisabled();
-    await act(async () => resolveReview({ data: { ready: true, workedMinutes: 1014, days: [], issues: [] } }));
+    fireEvent.change(payoutDate, { target: { value: '2026-12-20' } });
+    expect(section.getByRole('alert')).toHaveTextContent('am oder nach dem letzten Arbeitstag');
+    fireEvent.change(payoutDate, { target: { value: '2026-12-24' } });
+    fireEvent.change(amount, { target: { value: '259,753' } });
+    expect(section.getByRole('alert')).toHaveTextContent('positiven Auszahlungsbetrag');
+    expect(create).toBeDisabled();
+    fireEvent.change(amount, { target: { value: '259,75' } });
+    const period = { userId: '104', start: '2026-11-20', end: '2026-12-21', payoutOvertime: true, payoutDate: '2026-12-24' };
+    expect(apiMock.get).toHaveBeenLastCalledWith('/api/payslips/admin/review', {
+      params: { ...period, recordedPayoutAmount: '259.75' },
+    });
+    const preview = { ready: true, workedMinutes: 1014, days: [], issues: [] };
+    await act(async () => resolveReview({ data: {
+      ...preview, recordedPayout: { payoutDate: '2026-12-24', amount: 259.75, currency: 'CHF' },
+    } }));
     expect(section.getByText('16:54')).toBeInTheDocument();
+    expect(section.getByText(/CHF\s*259[.,]75/)).toBeInTheDocument();
+    expect(section.getByText('24.12.2026')).toBeInTheDocument();
+    expect(section.queryByText('Sollzeit laut Zeitübersicht')).not.toBeInTheDocument();
+    expect(create).toBeEnabled();
+
+    fireEvent.change(amount, { target: { value: '260.25' } });
+    expect(create).toBeDisabled();
+    const params = { ...period, recordedPayoutAmount: '260.25' };
+    expect(apiMock.get).toHaveBeenLastCalledWith('/api/payslips/admin/review', { params });
+    await act(async () => resolveReview({ data: {
+      ...preview, recordedPayout: { payoutDate: '2026-12-24', amount: 260.25, currency: 'CHF' },
+    } }));
     expect(section.queryByText('Verifizierter Nettolohn')).not.toBeInTheDocument();
     await user.click(create);
     expect(apiMock.post).toHaveBeenLastCalledWith('/api/payslips/generate', null, { params });
@@ -472,7 +483,10 @@ describe('AdminPayslipsPage', () => {
       netSalary: 0,
       employerContributions: 0,
     };
-    const approved = { ...draft, id: 14, firstName: 'Bea', lastName: 'Freigegeben', approved: true };
+    const approved = {
+      ...draft, id: 14, firstName: 'Bea', lastName: 'Freigegeben', approved: true,
+      recordedPayoutAmount: 259.75, payoutDate: '2026-07-24',
+    };
     apiMock.get.mockImplementation((url, ...args) => {
       if (url === '/api/payslips/admin/pending') return Promise.resolve({ data: [draft] });
       if (url === '/api/payslips/admin/approved') return Promise.resolve({ data: [approved] });
@@ -496,10 +510,17 @@ describe('AdminPayslipsPage', () => {
     expect(draftDrawer.queryByRole('button', { name: 'Korrigieren' })).not.toBeInTheDocument();
     await user.click(draftDrawer.getByRole('button', { name: 'Schliessen' }));
 
+    fireEvent.change(screen.getByLabelText('Auszahlung'), { target: { value: '2026-07-24' } });
+    expect(screen.queryByText('Anna Offen')).not.toBeInTheDocument();
     const approvedRow = within(rowFor('Bea Freigegeben'));
+    expect(approvedRow.getByText('Stundenauszahlung · 16:54 Std:Min.')).toBeInTheDocument();
+    expect(approvedRow.getByText(/Erfasste Auszahlung · CHF\s*259[.,]75/)).toBeInTheDocument();
+    expect(approvedRow.getByText('24.07.2026')).toBeInTheDocument();
     await user.click(approvedRow.getByRole('button', { name: 'Weitere Aktionen' }));
     await user.click(approvedRow.getByRole('button', { name: 'Details anzeigen' }));
-    const approvedDrawer = within(screen.getByRole('dialog', { name: 'Stundenabschluss: Bea Freigegeben' }));
+    const approvedDrawer = within(screen.getByRole('dialog', { name: 'Stundenauszahlung: Bea Freigegeben' }));
+    expect(approvedDrawer.getByText('Erfasste Auszahlung')).toBeInTheDocument();
+    expect(approvedDrawer.getByText('24.07.2026')).toBeInTheDocument();
     expect(approvedDrawer.queryByRole('button', { name: 'Rückrechnung erstellen' })).not.toBeInTheDocument();
     expect(approvedDrawer.getByRole('button', { name: 'PDF oeffnen' })).toBeEnabled();
   });

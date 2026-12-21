@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.itextpdf.text.pdf.PdfReader;
 import com.itextpdf.text.pdf.parser.PdfTextExtractor;
 import org.junit.jupiter.api.Test;
+import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
@@ -41,6 +42,31 @@ class PdfPayrollSnapshotTest {
             }
             Files.createDirectories(Path.of("target/payroll-preview"));
             Files.write(Path.of("target/payroll-preview", "hours-statement-" + lang + ".pdf"), pdf);
+        }
+    }
+
+    @Test void hourlyPayoutShowsRecordedAmountCurrencyAndPlannedDateInBothLanguages() throws Exception {
+        var slip = fixture("CHF");
+        slip.getUser().setCountry("DE");
+        slip.setSettledWorkMinutes(1014);
+        slip.setPayoutDate(LocalDate.of(2026, 4, 3));
+        slip.setRecordedPayoutAmount(new BigDecimal("123.1"));
+
+        for (String lang : List.of("de", "en")) {
+            byte[] pdf = new PdfService().generatePayslipPdfBytes(slip, lang);
+            assertNotNull(pdf);
+            var reader = new PdfReader(pdf);
+            String text = PdfTextExtractor.getTextFromPage(reader, 1);
+            reader.close();
+            boolean en = "en".equals(lang);
+            for (String expected : List.of(en ? "Hourly payout" : "Stundenauszahlung",
+                    en ? "Planned payout date" : "Geplantes Auszahlungsdatum", "2026-04-03", "CHF 123.10",
+                    en ? "payout outside Chrono" : "Auszahlung ausserhalb von Chrono")) {
+                assertTrue(text.contains(expected), expected);
+            }
+            for (String unexpected : List.of("Gross salary", "Bruttolohn", "Withholding tax", "Quellensteuer", "EUR")) {
+                assertFalse(text.contains(unexpected), unexpected);
+            }
         }
     }
 

@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { PayslipHoursComposition } from '../components/HoursTrace';
 import api from '../utils/api';
-import { canEditPayslipPayout, formatPayrollMinutes, getPayslipPeriod } from '../utils/payrollPeriods';
+import { canEditPayslipPayout, formatPayrollMinutes, getPayslipPayoutDate, getPayslipPeriod, hasRecordedPayout } from '../utils/payrollPeriods';
 import { useTranslation } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import ScheduleAllModal from '../components/ScheduleAllModal';
@@ -17,9 +17,9 @@ const PayslipPeriodCell = ({ slip, t, children }) => {
     const { start, end } = getPayslipPeriod(slip);
     return <td data-label={t('payslips.period')}>
         {start} – {end}
-        {slip.hoursOnly && <div>{t('payslips.hoursOnlySummary', 'Stundenabschluss · {{hours}} Std:Min.', {
-            hours: formatPayrollMinutes(slip.settledWorkMinutes),
-        })}</div>}
+        {slip.hoursOnly && <div>{hasRecordedPayout(slip)
+            ? t('payslips.recordedPayoutHours', 'Stundenauszahlung · {{hours}} Std:Min.', { hours: formatPayrollMinutes(slip.settledWorkMinutes) })
+            : t('payslips.hoursOnlySummary', 'Stundenabschluss · {{hours}} Std:Min.', { hours: formatPayrollMinutes(slip.settledWorkMinutes) })}</div>}
         {children}
     </td>;
 };
@@ -28,7 +28,12 @@ const PayslipPaymentCells = ({ slip, t }) => (
     <>
         <td data-label={t('payslips.gross')}>{slip.hoursOnly ? '–' : `${slip.grossSalary?.toFixed(2) ?? ''} ${slip.currency || 'CHF'}`}</td>
         <td data-label={t('payslips.net')}>{slip.hoursOnly ? '–' : `${slip.netSalary?.toFixed(2) ?? ''} ${slip.currency || 'CHF'}`}</td>
-        <td data-label={t('payslips.payoutDate')}>{slip.hoursOnly ? '–' : slip.payoutDate}</td>
+        <td data-label={t('payslips.payoutDate')}>
+            {getPayslipPayoutDate(slip) ?? (slip.hoursOnly ? '–' : null)}
+            {hasRecordedPayout(slip) && <div>{t('payslips.recordedPayoutSummary', 'Erfasste Auszahlung · {{amount}}', {
+                amount: `${Number(slip.recordedPayoutAmount).toFixed(2)} ${slip.currency || 'CHF'}`,
+            })}</div>}
+        </td>
     </>
 );
 

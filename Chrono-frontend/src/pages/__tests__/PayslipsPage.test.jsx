@@ -14,12 +14,12 @@ vi.mock('../../context/AuthContext', () => {
 });
 vi.mock('../../context/LanguageContext', () => ({
   useTranslation: () => ({
-    t: (key, fallback, values) => (fallback ?? key).replace('{{hours}}', values?.hours ?? ''),
+    t: (key, fallback, values) => (fallback ?? key).replace(/{{(\w+)}}/g, (_, name) => values?.[name] ?? ''),
   }),
 }));
 
-it('shows the recorded hours and PDF action for a personal hours-only statement', async () => {
-  api.get.mockResolvedValue({ data: [{
+it('shows both recorded hourly payouts and previous hours-only statements', async () => {
+  const hoursOnly = {
     id: 18,
     periodStart: '2026-12-01',
     periodEnd: '2026-12-31',
@@ -30,7 +30,11 @@ it('shows the recorded hours and PDF action for a personal hours-only statement'
     grossSalary: 0,
     netSalary: 0,
     currency: 'CHF',
-  }] });
+  };
+  api.get.mockResolvedValue({ data: [
+    hoursOnly,
+    { ...hoursOnly, id: 19, recordedPayoutAmount: 259.75, payoutDate: '2026-12-24' },
+  ] });
   render(<MemoryRouter><PayslipsPage /></MemoryRouter>);
 
   const summary = await screen.findByText('Stundenabschluss · 16:54 Std:Min.');
@@ -38,4 +42,8 @@ it('shows the recorded hours and PDF action for a personal hours-only statement'
   expect(row).toHaveTextContent('2026-11-20 – 2026-12-21');
   expect(row).not.toHaveTextContent('CHF');
   expect(within(row).getByRole('button', { name: 'payslips.print' })).toBeEnabled();
+  const recorded = screen.getByText('Stundenauszahlung · 16:54 Std:Min.').closest('tr');
+  expect(recorded).toHaveTextContent('Erfasste Auszahlung · 259.75 CHF');
+  expect(recorded).toHaveTextContent('2026-12-24');
+  expect(within(recorded).getByRole('button', { name: 'payslips.print' })).toBeEnabled();
 });

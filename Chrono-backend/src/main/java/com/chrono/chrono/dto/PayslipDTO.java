@@ -2,6 +2,7 @@ package com.chrono.chrono.dto;
 
 import com.chrono.chrono.entities.Payslip;
 import com.chrono.chrono.entities.PayComponent;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 
@@ -37,6 +38,7 @@ public class PayslipDTO {
     private Double overtimeHours;
     private boolean payoutOvertime;
     private Integer settledWorkMinutes;
+    private BigDecimal recordedPayoutAmount;
     private Long correctionOfId;
     private String correctionBatch;
     private String correctionReason;
@@ -75,6 +77,7 @@ public class PayslipDTO {
         this.overtimeHours = ps.getOvertimeHours();
         this.payoutOvertime = ps.isPayoutOvertime();
         this.settledWorkMinutes = ps.getSettledWorkMinutes();
+        this.recordedPayoutAmount = ps.getRecordedPayoutAmount();
         this.correctionOfId = ps.getCorrectionOfId(); this.correctionBatch = ps.getCorrectionBatch();
         if (ps.isCorrection() && ps.getCalculationSnapshot() != null) {
             try {
@@ -120,6 +123,7 @@ public class PayslipDTO {
     public boolean isPayoutOvertime() { return payoutOvertime; }
     public Integer getSettledWorkMinutes() { return settledWorkMinutes; }
     public boolean isHoursOnly() { return settledWorkMinutes != null; }
+    public BigDecimal getRecordedPayoutAmount() { return recordedPayoutAmount; }
     public Long getCorrectionOfId() { return correctionOfId; }
     public String getCorrectionBatch() { return correctionBatch; }
     public String getCorrectionReason() { return correctionReason; }

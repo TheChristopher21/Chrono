@@ -2,6 +2,7 @@ package com.chrono.chrono.services;
 
 import com.chrono.chrono.security.CompanyScope;
 import com.chrono.chrono.dto.PayslipDTO;
+import com.chrono.chrono.dto.PayrollReviewDTO.RecordedPayout;
 import com.chrono.chrono.entities.Payslip;
 import com.chrono.chrono.entities.PayslipAudit;
 import com.chrono.chrono.entities.PayComponent;
@@ -23,6 +24,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
+import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -104,8 +106,19 @@ public class PayrollService {
     @Transactional
     public Payslip generateHoursClosing(Long userId, LocalDate start, LocalDate end) {
         PayrollReviewService.validatePeriod(start, end);
+        return generateHoursClosing(lockForGeneration(userId), start, end, null);
+    }
+
+    @Transactional
+    public Payslip generateRecordedHoursPayout(Long userId, LocalDate start, LocalDate end, LocalDate payoutDate, BigDecimal amount) {
+        PayrollReviewService.validatePeriod(start, end);
         User user = lockForGeneration(userId);
-        var closing = calculations.calculateHoursClosing(user, start, end);
+        var recorded = PayrollCalculationService.recordedHoursPayout(user, end, payoutDate, amount);
+        return generateHoursClosing(user, start, end, recorded);
+    }
+
+    private Payslip generateHoursClosing(User user, LocalDate start, LocalDate end, RecordedPayout recorded) {
+        var closing = calculations.calculateHoursClosing(user, start, end, recorded);
         Payslip slip = newHoursClosing(user, start, end, closing.minutes());
         approvalGuard.validateWorkPeriodForCreation(slip);
         calculations.requireUnsettledHours(user, end, closing.minutes());
@@ -116,8 +129,14 @@ public class PayrollService {
         slip.setDeductions(0.0);
         slip.setNetSalary(0.0);
         slip.setEmployerContributions(0.0);
+        if (recorded != null) {
+            slip.setPayoutDate(recorded.payoutDate());
+            slip.setRecordedPayoutAmount(recorded.amount());
+            slip.setCurrency(recorded.currency());
+        }
         Payslip saved = payslipRepository.save(slip);
-        audit(saved, "GENERATED", user.getUsername(), "Stundenabschluss über " + closing.minutes() + " Minuten");
+        String description = recorded == null ? "Stundenabschluss" : "Externe Stundenauszahlung";
+        audit(saved, "GENERATED", user.getUsername(), description + " über " + closing.minutes() + " Minuten");
         return saved;
     }
 
@@ -475,6 +494,7 @@ public class PayrollService {
     @Transactional
     public void setPayoutDate(Long payslipId, LocalDate payoutDate) {
         Payslip ps = payslipRepository.findById(payslipId).orElseThrow();
+        if (ps.isRecordedHoursPayout()) throw new IllegalArgumentException("Für ein anderes Auszahlungsdatum bitte einen neuen Entwurf erstellen.");
         if (ps.isHoursOnly()) throw new IllegalArgumentException("Ein Stundenabschluss hat kein Auszahlungsdatum.");
         if (ps.isApproved()) throw new IllegalStateException("Das Auszahlungsdatum einer freigegebenen Abrechnung darf nicht nachträglich verändert werden.");
         if (ps.hasRollingWorkPeriod() && !ps.isCorrection() && !Objects.equals(payoutDate, ps.getPayoutDate())) {

@@ -11,17 +11,19 @@ import PayrollCorrectionForm from '../components/PayrollCorrectionForm';
 import { useRefreshOnMutation } from '../hooks/useRefreshOnMutation.js';
 import { useAdminWorkspaceShell } from './AdminDashboard/AdminWorkspaceShellContext.jsx';
 import { ACCESS_MANAGE, hasPageAccess } from '../utils/pageAccess';
-import { canEditPayslipPayout, formatPayrollMinutes, getPayslipPeriod, isPayrollRequestValid, payrollReviewKey } from '../utils/payrollPeriods';
+import {
+  canEditPayslipPayout, formatPayrollMinutes, getPayslipPayoutDate, getPayslipPeriod,
+  hasRecordedPayout, isPayrollRequestValid, parseRecordedPayoutAmount, payrollReviewKey,
+} from '../utils/payrollPeriods';
 
 const emptyForm = {
   userId: '',
   start: '',
   end: '',
   payoutDate: '',
+  recordedPayoutAmount: '',
   payoutOvertime: false,
-  overtimeHours: '',
-  rollingHourlyChoice: null,
-  hoursOnly: false
+  overtimeHours: ''
 };
 
 const hasPayrollWarning = (slip) => !slip?.hoursOnly && !slip?.correctionOfId
@@ -110,8 +112,8 @@ const AdminPayslipsPage = () => {
   const hourlyEmployee = users.some(user => String(user.id) === form.userId && user.isHourly === true);
   const crossesMonth = Boolean(form.start && form.end && form.start <= form.end
     && form.start.slice(0, 7) !== form.end.slice(0, 7));
-  const hoursOnly = hourlyEmployee && form.hoursOnly;
-  const rollingHourly = hourlyEmployee && !hoursOnly && (form.rollingHourlyChoice ?? crossesMonth);
+  const recordedHourlyPayout = hourlyEmployee && form.payoutOvertime;
+  const rollingHourly = hourlyEmployee && !recordedHourlyPayout && crossesMonth;
 
   const locale = language === 'en' ? 'en-US' : 'de-CH';
   const processSteps = [
@@ -235,8 +237,8 @@ const AdminPayslipsPage = () => {
   };
 
   const createPayslip = () => {
-    if (!isPayrollRequestValid(form, rollingHourly)) return;
-    const payoutOvertime = !hoursOnly && !rollingHourly && form.payoutOvertime;
+    if (!isPayrollRequestValid(form, { rollingHourly, recordedHourlyPayout })) return;
+    const payoutOvertime = !hourlyEmployee && form.payoutOvertime;
     const overtimeHours = payoutOvertime ? parseHoursMinutes(form.overtimeHours) : null;
     if (payoutOvertime && overtimeHours === null) {
       setActionError(t(
@@ -251,12 +253,10 @@ const AdminPayslipsPage = () => {
         userId: form.userId,
         start: form.start,
         end: form.end,
-        ...(hoursOnly ? { hoursOnly } : {
-          payoutDate: form.payoutDate,
-          payoutOvertime,
-          overtimeHours,
-          ...(rollingHourly && { rollingHourly })
-        })
+        payoutDate: form.payoutDate,
+        ...(recordedHourlyPayout
+          ? { payoutOvertime: true, recordedPayoutAmount: parseRecordedPayoutAmount(form.recordedPayoutAmount) }
+          : { payoutOvertime, overtimeHours, ...(rollingHourly && { rollingHourly }) })
       }
     })
       .then(() => {
@@ -364,7 +364,7 @@ const AdminPayslipsPage = () => {
       const { start, end } = getPayslipPeriod(slip);
       const periodStart = toComparableDate(start);
       const periodEnd = toComparableDate(end);
-      const payoutDate = slip.hoursOnly ? '' : toComparableDate(slip.payoutDate);
+      const payoutDate = toComparableDate(getPayslipPayoutDate(slip));
       const matchesTab = activeTab === 'all' || status === activeTab;
       const matchesName = !query || name.includes(query);
       const matchesStart = !filter.start || periodStart >= filter.start;
@@ -554,7 +554,7 @@ const AdminPayslipsPage = () => {
           setForm={setForm}
           users={users}
           hourlyEmployee={hourlyEmployee}
-          hoursOnly={hoursOnly}
+          recordedHourlyPayout={recordedHourlyPayout}
           rollingHourly={rollingHourly}
           wizardPreview={wizardPreview}
           setWizardPreview={setWizardPreview}
@@ -566,6 +566,7 @@ const AdminPayslipsPage = () => {
             setWizardPreview(false);
           }}
           formatCurrency={formatCurrency}
+          formatDate={formatDate}
           t={t}
         />
       )}
@@ -759,7 +760,9 @@ const AdminPayslipsPage = () => {
                       <button type="button" className="employee-link" onClick={() => setDetailSlip(slip)}>
                         <strong>{getEmployeeName(slip)}</strong>
                         {slip.correctionOfId && <span>Differenzbeleg zu #{slip.correctionOfId}</span>}
-                        <span>{slip.hoursOnly
+                        <span>{hasRecordedPayout(slip)
+                          ? t('payslips.recordedPayoutHours', 'Stundenauszahlung · {{hours}} Std:Min.', { hours: formatPayrollMinutes(slip.settledWorkMinutes) })
+                          : slip.hoursOnly
                           ? t('payslips.hoursOnlySummary', 'Stundenabschluss · {{hours}} Std:Min.', { hours: formatPayrollMinutes(slip.settledWorkMinutes) })
                           : slip.payoutOvertime || Number(slip.overtimeHours)
                           ? t('adminPayslips.billedOvertime', '{{hours}} abgerechnete Ueberstunden', { hours: formatBilledOvertime(slip) })
@@ -777,7 +780,12 @@ const AdminPayslipsPage = () => {
                     <td data-label={t('common.status', 'Status')}>
                       <span className={`status-chip status-${statusMeta.tone}`}>{statusMeta.label}</span>
                     </td>
-                    <td data-label={t('adminPayslips.payout', 'Auszahlung')} className="date-col">{slip.hoursOnly ? '–' : formatDate(slip.payoutDate)}</td>
+                    <td data-label={t('adminPayslips.payout', 'Auszahlung')} className="date-col">
+                      {formatDate(getPayslipPayoutDate(slip))}
+                      {hasRecordedPayout(slip) && <div>{t('payslips.recordedPayoutSummary', 'Erfasste Auszahlung · {{amount}}', {
+                        amount: formatCurrency(slip.recordedPayoutAmount, currency),
+                      })}</div>}
+                    </td>
                     <td data-label={t('actions', 'Aktion')} className="actions-col">
                       {status === 'approved' ? (
                         <button type="button" className="compact-action" onClick={() => printPdf(slip.id)}>PDF</button>
@@ -876,9 +884,12 @@ const PayslipDrawer = ({ slip, formatCurrency, formatDate, onClose, onApprove, o
   const status = getSlipStatus(slip);
   const statusMeta = getStatusMeta(status, t);
   const employeeName = getEmployeeName(slip);
-  const drawerTitle = slip.hoursOnly
-    ? t('adminPayslips.hoursOnlyDrawerTitle', 'Stundenabschluss: {{name}}', { name: employeeName })
-    : t('adminPayslips.drawerTitle', 'Lohnabrechnung: {{name}}', { name: employeeName });
+  const recordedPayout = hasRecordedPayout(slip);
+  const drawerTitle = recordedPayout
+    ? t('adminPayslips.recordedPayoutDrawerTitle', 'Stundenauszahlung: {{name}}', { name: employeeName })
+    : slip.hoursOnly
+      ? t('adminPayslips.hoursOnlyDrawerTitle', 'Stundenabschluss: {{name}}', { name: employeeName })
+      : t('adminPayslips.drawerTitle', 'Lohnabrechnung: {{name}}', { name: employeeName });
   const currency = slip.currency || 'CHF';
   const contributions = Array.isArray(slip.employerContribList) ? slip.employerContribList : [];
 
@@ -915,6 +926,16 @@ const PayslipDrawer = ({ slip, formatCurrency, formatDate, onClose, onApprove, o
             <dt>{t('payslips.settledWorkingTime', 'Abgeschlossene Arbeitszeit')}</dt>
             <dd>{formatPayrollMinutes(slip.settledWorkMinutes)} {t('payslips.hoursMinutesUnit', 'Std:Min.')}</dd>
           </div>
+          {recordedPayout && <>
+            <div>
+              <dt>{t('payslips.recordedPayoutAmount', 'Erfasste Auszahlung')}</dt>
+              <dd>{formatCurrency(slip.recordedPayoutAmount, currency)}</dd>
+            </div>
+            <div>
+              <dt>{t('payslips.payoutDate', 'Auszahlungsdatum')}</dt>
+              <dd>{formatDate(slip.payoutDate)}</dd>
+            </div>
+          </>}
         </dl> : <dl className="drawer-metrics">
           <div>
             <dt>{t('adminPayslips.gross', 'Brutto')}</dt>
@@ -1036,7 +1057,7 @@ const CreatePayslipSection = ({
   setForm,
   users,
   hourlyEmployee,
-  hoursOnly,
+  recordedHourlyPayout,
   rollingHourly,
   wizardPreview,
   setWizardPreview,
@@ -1045,26 +1066,27 @@ const CreatePayslipSection = ({
   clearError,
   onClose,
   formatCurrency,
+  formatDate,
   t
 }) => {
   const [review,setReview]=useState(null);
   const [reviewAttempt,setReviewAttempt]=useState(0);
-  const previewPayoutDate = rollingHourly ? form.payoutDate : undefined;
-  const reviewKey = payrollReviewKey({ ...form, hoursOnly, rollingHourly });
+  const requiresPayoutDate = recordedHourlyPayout || rollingHourly;
+  const previewPayoutDate = requiresPayoutDate ? form.payoutDate : undefined;
+  const previewAmount = recordedHourlyPayout ? form.recordedPayoutAmount : undefined;
+  const reviewKey = payrollReviewKey({ ...form, recordedHourlyPayout, rollingHourly });
   const reviewBlocked = wizardPreview && (review?.key !== reviewKey || review?.data?.ready !== true);
-  const canPayOvertime = !hoursOnly && !rollingHourly;
   const updatePeriodField = (field, value) => {
-    if (field !== 'payoutDate' || rollingHourly) setReview(null);
+    if (field !== 'payoutDate' || requiresPayoutDate) setReview(null);
     setForm({ ...form, [field]: value });
   };
   return (
     <section className="payroll-create-section" id="create-payslip-section" aria-labelledby="create-payslip-title">
       <div className="modal-head">
         <div>
-          <p className="payroll-eyebrow">{hoursOnly ? t('payslips.hoursOnlyDocument', 'Stundenabschluss')
-            : t('adminPayslips.newRunEyebrow', 'Neue Abrechnung')}</p>
-          <h2 id="create-payslip-title">{hoursOnly
-            ? t('adminPayslips.hoursOnlyCreateTitle', 'Stundenabschluss vorbereiten')
+          <p className="payroll-eyebrow">{t('adminPayslips.newRunEyebrow', 'Neue Abrechnung')}</p>
+          <h2 id="create-payslip-title">{recordedHourlyPayout
+            ? t('adminPayslips.recordedPayoutCreateTitle', 'Stundenauszahlung vorbereiten')
             : t('adminPayslips.createRunTitle', 'Neue Lohnabrechnung erstellen')}</h2>
         </div>
         <button type="button" className="icon-action" onClick={onClose} aria-label={t('close', 'Schliessen')}>x</button>
@@ -1072,7 +1094,7 @@ const CreatePayslipSection = ({
 
       <div className="wizard-grid">
         <fieldset>
-          <legend>{(hoursOnly || rollingHourly)
+          <legend>{(recordedHourlyPayout || rollingHourly)
             ? t('adminPayslips.stepHourlyWorkPeriod', '1. Arbeitszeitraum (Stundenlohn)')
             : t('adminPayslips.stepPeriod', '1. Zeitraum')}</legend>
           <label>
@@ -1083,14 +1105,20 @@ const CreatePayslipSection = ({
             <span>{t('adminPayslips.endDate', 'Enddatum')}</span>
             <input type="date" value={form.end} min={form.start || undefined} onChange={event => updatePeriodField('end', event.target.value)} />
           </label>
-          {!hoursOnly && <label>
-            <span>{t('adminPayslips.payout', 'Auszahlung')}</span>
-            <input type="date" value={form.payoutDate} required={rollingHourly} onChange={event => updatePeriodField('payoutDate', event.target.value)} />
+          <label>
+            <span>{recordedHourlyPayout ? t('payslips.payoutDate', 'Auszahlungsdatum') : t('adminPayslips.payout', 'Auszahlung')}</span>
+            <input type="date" value={form.payoutDate} required={requiresPayoutDate} min={recordedHourlyPayout ? form.end || undefined : undefined}
+              onChange={event => updatePeriodField('payoutDate', event.target.value)} />
+          </label>
+          {recordedHourlyPayout && <label>
+            <span>{t('adminPayslips.recordedPayoutAmount', 'Auszahlungsbetrag')}</span>
+            <input type="text" inputMode="decimal" value={form.recordedPayoutAmount} required aria-describedby="recorded-payout-hint"
+              onChange={event => updatePeriodField('recordedPayoutAmount', event.target.value)} />
           </label>}
           {rollingHourly && <p className="muted-text">{t('adminPayslips.hourlyWorkPeriodHint', 'Die Abrechnung verwendet die erfassten Arbeitszeiten im gewählten Zeitraum. Das Auszahlungsdatum ist erforderlich.')}</p>}
-          {hoursOnly && <p className="muted-text">{t(
-            'adminPayslips.hoursOnlySameDayHint',
-            'Ausgestempelte Schichten können noch am selben Tag freigegeben werden. Für spätere Schichten dieses Tages das bisherige Enddatum als neues Startdatum wählen. Bereits freigegebene Schichten werden übersprungen.'
+          {recordedHourlyPayout && <p className="muted-text" id="recorded-payout-hint">{t(
+            'adminPayslips.recordedPayoutHint',
+            'Den bestätigten Betrag aus der externen Lohnabrechnung eingeben. Für die Auszahlung zählen ausgestempelte, bisher unbezahlte Stunden im gewählten Zeitraum.'
           )}</p>}
           {form.start && form.end && form.start > form.end && (
             <p role="alert">{t('adminPayslips.invalidPeriod', 'Das Enddatum muss am oder nach dem Startdatum liegen.')}</p>
@@ -1102,7 +1130,7 @@ const CreatePayslipSection = ({
           <label>
             <span>{t('employee', 'Mitarbeiter')}</span>
             <select value={form.userId} onChange={event => {
-              setForm({ ...form, userId: event.target.value, overtimeHours: '', rollingHourlyChoice: null, hoursOnly: false });
+              setForm({ ...form, userId: event.target.value, overtimeHours: '', recordedPayoutAmount: '' });
               setWizardPreview(false);
             }}>
               <option value="">{t('adminPayslips.chooseUser', 'Benutzer waehlen')}</option>
@@ -1120,44 +1148,25 @@ const CreatePayslipSection = ({
 
         <fieldset>
           <legend>{t('adminPayslips.stepOptions', '3. Optionen')}</legend>
-          {hourlyEmployee && <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={hoursOnly}
-              onChange={event => {
-                setReview(null);
-                clearError();
-                setForm({ ...form, hoursOnly: event.target.checked });
-              }}
-            />
-            <span>{t('adminPayslips.hoursOnlyMode', 'Nur Stunden abschliessen')}</span>
-          </label>}
-          {hourlyEmployee && !hoursOnly && <label className="checkbox-label">
-            <input
-              type="checkbox"
-              checked={rollingHourly}
-              onChange={event => {
-                setReview(null);
-                setForm({ ...form, rollingHourlyChoice: event.target.checked });
-              }}
-            />
-            <span>{t('adminPayslips.rollingHourlyMode', 'Separaten Arbeitszeitraum verwenden')}</span>
-          </label>}
-          {canPayOvertime && <label className="checkbox-label">
+          <label className="checkbox-label">
             <input
               type="checkbox"
               checked={form.payoutOvertime}
-              onChange={event => setForm({ ...form, payoutOvertime: event.target.checked })}
+              onChange={event => {
+                if (hourlyEmployee) {
+                  setReview(null);
+                  clearError();
+                }
+                setForm({ ...form, payoutOvertime: event.target.checked });
+              }}
             />
             <span>{t('adminPayslips.payOutOvertime', 'Ueberstunden auszahlen')}</span>
-          </label>}
-          <p className="muted-text">{hoursOnly
-            ? t('adminPayslips.hoursOnlyHint', 'Der Beleg dokumentiert die erfasste Arbeitszeit. Lohn und Auszahlung werden separat abgerechnet.')
-            : t('payrollReview.draftHint', 'Die Vorschau prüft Zeitdaten und Abrechnungsgrundlagen. Die Nettolohnberechnung ist noch nicht fachlich verifiziert.')}</p>
+          </label>
+          {!recordedHourlyPayout && <p className="muted-text">{t('payrollReview.draftHint', 'Die Vorschau prüft Zeitdaten und Abrechnungsgrundlagen. Die Nettolohnberechnung ist noch nicht fachlich verifiziert.')}</p>}
         </fieldset>
       </div>
 
-      {canPayOvertime && form.payoutOvertime && (
+      {!hourlyEmployee && form.payoutOvertime && (
         <div className="payroll-overtime-fields">
             <label>
               <span>{t('adminPayslips.overtimeHours', 'Ueberstunden (Std:Min.)')}</span>
@@ -1181,14 +1190,15 @@ const CreatePayslipSection = ({
       )}
 
       {wizardPreview && <PayrollReview key={`${reviewAttempt}:${reviewKey}`} userId={form.userId} start={form.start} end={form.end}
-        hoursOnly={hoursOnly} rollingHourly={rollingHourly} payoutDate={previewPayoutDate} t={t} onResult={setReview} />}
+        recordedHourlyPayout={recordedHourlyPayout} rollingHourly={rollingHourly} payoutDate={previewPayoutDate}
+        recordedPayoutAmount={previewAmount} formatCurrency={formatCurrency} formatDate={formatDate} t={t} onResult={setReview} />}
 
       {error && <div className="payroll-action-error" role="alert">{error}</div>}
       <div className="modal-actions">
         <button type="button" onClick={() => { setReview(null);setReviewAttempt(v=>v+1);setWizardPreview(true); }}>{t('adminPayslips.calculatePreview', 'Vorschau berechnen')}</button>
         <button type="button" onClick={onClose}>{t('cancel', 'Abbrechen')}</button>
-        <button type="button" className="primary-btn" onClick={onCreate} disabled={reviewBlocked || !isPayrollRequestValid(form, rollingHourly)}>
-          {hoursOnly ? t('adminPayslips.hoursOnlyCreateButton', 'Stundenabschluss erstellen')
+        <button type="button" className="primary-btn" onClick={onCreate} disabled={reviewBlocked || !isPayrollRequestValid(form, { rollingHourly, recordedHourlyPayout })}>
+          {recordedHourlyPayout ? t('adminPayslips.recordedPayoutCreateButton', 'Stundenauszahlung erfassen')
             : t('adminPayslips.createRunButton', 'Abrechnung erstellen')}
         </button>
       </div>

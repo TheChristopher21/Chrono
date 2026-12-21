@@ -14,6 +14,7 @@ import java.time.LocalDate;
 import com.chrono.chrono.services.VacationService;
 
 import java.io.IOException;
+import java.math.RoundingMode;
 
 @Service
 public class PdfService {
@@ -538,7 +539,11 @@ public class PdfService {
         String employee = (safe(user.getFirstName()) + " " + safe(user.getLastName())).strip();
         if (employee.isEmpty()) employee = safe(user.getUsername());
         String company = user.getCompany() == null ? "" : safe(user.getCompany().getName());
+        boolean recordedPayout = slip.isRecordedHoursPayout();
         String heading = en ? "Hours statement" : "Stundenabschluss";
+        if (recordedPayout) {
+            heading = en ? "Hourly payout" : "Stundenauszahlung";
+        }
         doc.addTitle(heading);
 
         Paragraph title = new Paragraph(heading, FontFactory.getFont(FontFactory.HELVETICA_BOLD, 18));
@@ -564,7 +569,20 @@ public class PdfService {
         String hours = String.format(java.util.Locale.ROOT, en ? "%d h %02d min" : "%d Std. %02d Min.", minutes / 60, minutes % 60);
         details.addCell(cell(en ? "Settled work hours" : "Abgerechnete Arbeitszeit", label, true));
         details.addCell(cell(hours, label, false));
+        if (recordedPayout) {
+            String amount = slip.getRecordedPayoutAmount().setScale(2, RoundingMode.UNNECESSARY).toPlainString();
+            details.addCell(cell(en ? "Planned payout date" : "Geplantes Auszahlungsdatum", label, true));
+            details.addCell(cell(slip.getPayoutDate().toString(), value, false));
+            details.addCell(cell(en ? "Recorded payout amount" : "Erfasster Auszahlungsbetrag", label, true));
+            details.addCell(cell(slip.getCurrency() + " " + amount, label, false));
+        }
         doc.add(details);
+        if (recordedPayout) {
+            Paragraph note = new Paragraph(en ? "The amount and date are recorded for payout outside Chrono."
+                    : "Betrag und Datum wurden für die Auszahlung ausserhalb von Chrono erfasst.", value);
+            note.setSpacingBefore(12);
+            doc.add(note);
+        }
     }
 
     public String generatePayslipPdf(Payslip ps) {

@@ -23,6 +23,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.security.Principal;
@@ -75,13 +76,19 @@ public class PayslipController {
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate payoutDate,
             @RequestParam(defaultValue = "false") boolean rollingHourly,
             @RequestParam(defaultValue = "false") boolean hoursOnly,
+            @RequestParam(defaultValue = "false") boolean payoutOvertime,
+            @RequestParam(required = false) BigDecimal recordedPayoutAmount,
             Principal principal) {
         User requester = requireRequester(principal);
         User target = requireTargetUser(userId);
         requirePayrollAccess(requester, target);
         try {
+            if (usesRecordedHoursPayout(target, payoutOvertime, recordedPayoutAmount)) {
+                validateRecordedHoursPayoutRequest(target, payoutOvertime, rollingHourly, hoursOnly, null);
+                return ResponseEntity.ok(payrollReviewService.reviewRecordedHoursPayout(target, start, end, payoutDate, recordedPayoutAmount));
+            }
             if (hoursOnly) {
-                validateHoursClosingRequest(rollingHourly, payoutDate, false, null);
+                validateHoursClosingRequest(rollingHourly, payoutDate, payoutOvertime, null);
                 return ResponseEntity.ok(payrollReviewService.reviewHoursClosing(target, start, end));
             }
             return ResponseEntity.ok(rollingHourly ? payrollReviewService.reviewRollingHourly(target, start, end, payoutDate)
@@ -124,9 +131,15 @@ public class PayslipController {
             @RequestParam(required = false) Double overtimeHours,
             @RequestParam(defaultValue = "false") boolean rollingHourly,
             @RequestParam(defaultValue = "false") boolean hoursOnly,
+            @RequestParam(required = false) BigDecimal recordedPayoutAmount,
             Principal principal) {
         User requester = requireRequester(principal);
-        requirePayrollAccess(requester, requireTargetUser(userId));
+        User target = requireTargetUser(userId);
+        requirePayrollAccess(requester, target);
+        if (usesRecordedHoursPayout(target, payoutOvertime, recordedPayoutAmount)) {
+            validateRecordedHoursPayoutRequest(target, payoutOvertime, rollingHourly, hoursOnly, overtimeHours);
+            return ResponseEntity.ok(new PayslipDTO(payrollService.generateRecordedHoursPayout(userId, start, end, payoutDate, recordedPayoutAmount)));
+        }
         if (hoursOnly) {
             validateHoursClosingRequest(rollingHourly, payoutDate, payoutOvertime, overtimeHours);
             return ResponseEntity.ok(new PayslipDTO(payrollService.generateHoursClosing(userId, start, end)));
@@ -135,6 +148,17 @@ public class PayslipController {
                 ? payrollService.generateRollingHourlyPayslip(userId, start, end, payoutDate, overtimeHours, payoutOvertime)
                 : payrollService.generatePayslip(userId, start, end, payoutDate, overtimeHours, payoutOvertime);
         return ResponseEntity.ok(new PayslipDTO(ps));
+    }
+
+    private static boolean usesRecordedHoursPayout(User target, boolean payoutOvertime, BigDecimal amount) {
+        return amount != null || payoutOvertime && Boolean.TRUE.equals(target.getIsHourly());
+    }
+
+    private static void validateRecordedHoursPayoutRequest(User target, boolean payoutOvertime, boolean rollingHourly,
+            boolean hoursOnly, Double overtimeHours) {
+        if (!payoutOvertime || !Boolean.TRUE.equals(target.getIsHourly()) || rollingHourly || hoursOnly || overtimeHours != null) {
+            throw new IllegalArgumentException("Für die Stundenauszahlung den Arbeitszeitraum, das Auszahlungsdatum und den bestätigten Betrag angeben.");
+        }
     }
 
     private static void validateHoursClosingRequest(boolean rollingHourly, LocalDate payoutDate,
