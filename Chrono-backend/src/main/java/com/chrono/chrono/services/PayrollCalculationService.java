@@ -115,37 +115,71 @@ public class PayrollCalculationService {
 
     HoursClosing calculateHoursClosing(User user, LocalDate start, LocalDate end) {
         PayrollReviewService.validatePeriod(start, end);
-        if (end.isAfter(payrollToday())) throw new IllegalStateException("Arbeitstage in der Zukunft können nicht abgeschlossen werden.");
+        LocalDate today = payrollToday();
+        if (end.isAfter(today)) throw new IllegalStateException("Arbeitstage in der Zukunft können nicht abgeschlossen werden.");
         if (!Boolean.TRUE.equals(user.getIsHourly()) || user.getEntryDate() != null && start.isBefore(user.getEntryDate())
                 || employment.resolveUserSnapshotsForRange(user, start, end).values().stream()
                         .anyMatch(day -> !Boolean.TRUE.equals(day.getIsHourly()))) {
             throw new IllegalStateException("Für den Stundenabschluss muss die Person im gesamten Zeitraum im Stundenlohn geführt werden.");
         }
         var days = tracking.getUserPeriodSummary(user, start, end).getDailySummaries();
+        Map<LocalDate, LocalDateTime> lastClosedEnds = new HashMap<>();
+        Set<Long> closedPunchIds = new HashSet<>();
+        for (var previous : ledger.approvedHoursClosings(user)) {
+            LocalDate boundary = PayrollApprovalGuard.hoursClosingBoundary(previous, start, end);
+            if (boundary == null) continue;
+            for (var punch : readHoursClosing(previous).punches()) {
+                if (!punch.timestamp().toLocalDate().equals(boundary)) continue;
+                if (punch.id() != null) closedPunchIds.add(punch.id());
+                if (punch.type() == TimeTrackingEntry.PunchType.ENDE) {
+                    lastClosedEnds.merge(boundary, punch.timestamp(), (first, second) -> first.isAfter(second) ? first : second);
+                }
+            }
+        }
         List<WorkPunch> punches = new ArrayList<>();
         int minutes = 0;
         for (var day : days) {
-            if (day.isNeedsCorrection() || day.getPrimaryTimes() != null && day.getPrimaryTimes().isOpen()) {
+            if (day.isNeedsCorrection()) {
                 throw new IllegalStateException("Offene oder korrekturbedürftige Stempel am " + day.getDate() + " zuerst klären.");
             }
-            LocalDateTime clockIn = null;
+            var lastClosedEnd = lastClosedEnds.get(day.getDate());
+            WorkPunch clockIn = null;
             for (var entry : day.getEntries()) {
-                LocalDateTime time = entry.getEntryTimestamp();
-                var type = entry.getPunchType();
-                if (type == TimeTrackingEntry.PunchType.START && clockIn == null) {
-                    clockIn = time;
-                } else if (type == TimeTrackingEntry.PunchType.ENDE && clockIn != null && time.isAfter(clockIn)) {
-                    minutes = Math.addExact(minutes, Math.toIntExact(Duration.between(clockIn, time).toMinutes()));
+                var punch = new WorkPunch(entry.getId(), entry.getEntryTimestamp(), entry.getPunchType());
+                if (punch.type() == TimeTrackingEntry.PunchType.START && clockIn == null) {
+                    clockIn = punch;
+                } else if (punch.type() == TimeTrackingEntry.PunchType.ENDE && clockIn != null
+                        && punch.timestamp().isAfter(clockIn.timestamp())) {
+                    // A corrected or replaced punch before the last booked clock-out still belongs to the earlier closing.
+                    if ((lastClosedEnd == null || !clockIn.timestamp().isBefore(lastClosedEnd))
+                            && !closedPunchIds.contains(clockIn.id()) && !closedPunchIds.contains(punch.id())) {
+                        minutes = Math.addExact(minutes, Math.toIntExact(Duration.between(clockIn.timestamp(), punch.timestamp()).toMinutes()));
+                        punches.add(clockIn);
+                        punches.add(punch);
+                    }
                     clockIn = null;
                 } else {
                     throw new IllegalStateException("Unvollständige oder ungültige Stempelfolge am " + day.getDate() + ".");
                 }
-                punches.add(new WorkPunch(entry.getId(), time, type));
             }
-            if (clockIn != null) throw new IllegalStateException("Ein Endstempel fehlt am " + day.getDate() + ".");
+            if (clockIn != null && !day.getDate().equals(today)) {
+                throw new IllegalStateException("Ein Endstempel fehlt am " + day.getDate() + ".");
+            }
         }
-        if (minutes == 0) throw new IllegalStateException("Im gewählten Zeitraum sind keine Arbeitsstunden zum Abschliessen erfasst.");
+        if (minutes == 0) throw new IllegalStateException("Im gewählten Zeitraum sind keine offenen, ausgestempelten Arbeitsstunden vorhanden.");
         return new HoursClosing(start, end, minutes, List.copyOf(punches));
+    }
+
+    private HoursClosing readHoursClosing(Payslip slip) {
+        try {
+            var closing = json.readValue(slip.getCalculationSnapshot(), HoursClosing.class);
+            if (!Objects.equals(slip.getWorkPeriodStart(), closing.start()) || !Objects.equals(slip.getWorkPeriodEnd(), closing.end())
+                    || !Objects.equals(slip.getSettledWorkMinutes(), closing.minutes()) || closing.punches() == null
+                    || closing.punches().isEmpty()) throw new IllegalStateException("Die Daten des Stundenabschlusses stimmen nicht überein.");
+            return closing;
+        } catch (com.fasterxml.jackson.core.JsonProcessingException | IllegalArgumentException e) {
+            throw new IllegalStateException("Stundenabschluss #" + slip.getId() + " konnte nicht gelesen werden.", e);
+        }
     }
 
     void requireUnsettledHours(User user, LocalDate cutoff, int minutes) {
@@ -169,9 +203,6 @@ public class PayrollCalculationService {
                 || slip.getOvertimeHours() != null || slip.getGrossSalary() != 0.0 || slip.getDeductions() != 0.0
                 || slip.getNetSalary() != 0.0 || slip.getEmployerContributions() != 0.0) {
             throw new IllegalStateException("Der Entwurf ist kein gültiger Stundenabschluss.");
-        }
-        if (!slip.getWorkPeriodEnd().isBefore(payrollToday())) {
-            throw new IllegalStateException("Die Freigabe ist frühestens am Tag nach dem letzten Arbeitstag möglich.");
         }
         var current = calculateHoursClosing(slip.getUser(), slip.getWorkPeriodStart(), slip.getWorkPeriodEnd());
         if (!Objects.equals(slip.getSettledWorkMinutes(), current.minutes())

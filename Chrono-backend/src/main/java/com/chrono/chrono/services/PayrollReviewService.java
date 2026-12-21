@@ -61,9 +61,6 @@ public class PayrollReviewService {
         var proposed = PayrollService.newHoursClosing(user, start, end, minutes);
         String conflict = PayrollApprovalGuard.workPeriodConflict(proposed, payslips.findByUser(user));
         if (conflict != null) add(issues, "WORK_PERIOD_CONFLICT", "BLOCKER", conflict, null, null);
-        if (end.equals(calculations.payrollToday())) {
-            add(issues, "OPEN_WORK_DAY", "WARNING", "Die Freigabe ist ab dem Tag nach dem letzten Arbeitstag möglich.", end, null);
-        }
         return new PayrollReviewDTO(user.getId(), start, end, minutes, 0, minutes, List.of(), List.copyOf(issues),
                 issues.stream().noneMatch(issue -> "BLOCKER".equals(issue.severity())), false);
     }

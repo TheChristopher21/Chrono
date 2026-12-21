@@ -1088,6 +1088,10 @@ const CreatePayslipSection = ({
             <input type="date" value={form.payoutDate} required={rollingHourly} onChange={event => updatePeriodField('payoutDate', event.target.value)} />
           </label>}
           {rollingHourly && <p className="muted-text">{t('adminPayslips.hourlyWorkPeriodHint', 'Die Abrechnung verwendet die erfassten Arbeitszeiten im gewählten Zeitraum. Das Auszahlungsdatum ist erforderlich.')}</p>}
+          {hoursOnly && <p className="muted-text">{t(
+            'adminPayslips.hoursOnlySameDayHint',
+            'Ausgestempelte Schichten können noch am selben Tag freigegeben werden. Für spätere Schichten dieses Tages das bisherige Enddatum als neues Startdatum wählen. Bereits freigegebene Schichten werden übersprungen.'
+          )}</p>}
           {form.start && form.end && form.start > form.end && (
             <p role="alert">{t('adminPayslips.invalidPeriod', 'Das Enddatum muss am oder nach dem Startdatum liegen.')}</p>
           )}

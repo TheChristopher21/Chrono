@@ -227,6 +227,58 @@ class PayrollCorrectionIntegrationTest {
         assertEquals(1, slips.count());
     }
 
+    @Test void hoursClosingsCanShareTodaysCutoffWithoutSettlingTheSamePunchesTwice() {
+        var start = LocalDate.of(2026, 11, 20);
+        var today = LocalDate.of(2026, 12, 21);
+        user.setIsHourly(true);
+        users.saveAndFlush(user);
+        var userId = user.getId();
+        doReturn(today).when(calculations).payrollToday();
+        var unsettledMinutes = new java.util.concurrent.atomic.AtomicInteger(480);
+        when(tracking.getUnsettledHourlyMinutes(any(), eq(today))).thenAnswer(args -> unsettledMinutes.get());
+        var firstShift = workedDay(today, 401L, 402L, 8);
+        var laterShift = workedDay(today, 403L, 404L, 17, 2);
+        var current = new java.util.concurrent.atomic.AtomicReference<>(firstShift);
+        when(tracking.getUserPeriodSummary(any(), any(), any())).thenAnswer(args -> {
+            int minutes = current.get().getWorkedMinutes();
+            return new TimePeriodSummaryDTO("fixture", args.getArgument(1), args.getArgument(2), minutes, 0, 0,
+                    minutes, unsettledMinutes.get(), List.of(current.get()));
+        });
+
+        var first = payroll.generateHoursClosing(userId, start, today);
+        assertEquals(480, first.getSettledWorkMinutes());
+        payroll.approvePayslip(first.getId(), "First shift verified");
+        var original = fingerprint(first);
+
+        var punches = new ArrayList<>(firstShift.getEntries());
+        punches.addAll(laterShift.getEntries());
+        var completeDay = new DailyTimeSummaryDTO(user.getUsername(), today, 600, 0, punches, null, false,
+                new DailyTimeSummaryDTO.PrimaryTimes(today.atTime(8, 0).toLocalTime(), today.atTime(19, 0).toLocalTime(), false));
+        completeDay.setExpectedMinutes(0);
+        current.set(completeDay);
+        unsettledMinutes.set(120);
+
+        var second = payroll.generateHoursClosing(userId, today, today);
+        assertEquals(120, second.getSettledWorkMinutes());
+        payroll.approvePayslip(second.getId(), "Later shift verified");
+
+        entities.flush();
+        entities.clear();
+        var firstReceipt = slips.findById(first.getId()).orElseThrow();
+        var secondReceipt = slips.findById(second.getId()).orElseThrow();
+        assertTrue(firstReceipt.isApproved());
+        assertTrue(secondReceipt.isApproved());
+        assertEquals(today, firstReceipt.effectiveWorkPeriodEnd());
+        assertEquals(today, secondReceipt.effectiveWorkPeriodStart());
+        assertEquals(today, secondReceipt.effectiveWorkPeriodEnd());
+        assertEquals(original, fingerprint(firstReceipt));
+        assertEquals(600, firstReceipt.getSettledWorkMinutes() + secondReceipt.getSettledWorkMinutes());
+        verifyNoInteractions(terms, configuration, accounting);
+
+        assertThrows(IllegalStateException.class, () -> payroll.generateHoursClosing(userId, today, today));
+        assertEquals(2, slips.count());
+    }
+
     @Test void externalExportIsRetryableAndConfirmationDoesNotCreateOrModifyPayrollDocuments() {
         user.setIsHourly(true);
         users.saveAndFlush(user);
@@ -299,11 +351,17 @@ class PayrollCorrectionIntegrationTest {
     }
 
     private DailyTimeSummaryDTO workedDay(LocalDate day, long startId, long endId, int durationHours) {
-        var start = new TimeTrackingEntry(user, day.atTime(8, 0), TimeTrackingEntry.PunchType.START, TimeTrackingEntry.PunchSource.USER_CORRECTION);
+        return workedDay(day, startId, endId, 8, durationHours);
+    }
+
+    private DailyTimeSummaryDTO workedDay(LocalDate day, long startId, long endId, int startHour, int durationHours) {
+        var startTime = day.atTime(startHour, 0);
+        var endTime = startTime.plusHours(durationHours);
+        var start = new TimeTrackingEntry(user, startTime, TimeTrackingEntry.PunchType.START, TimeTrackingEntry.PunchSource.USER_CORRECTION);
         start.setId(startId);
-        var end = new TimeTrackingEntry(user, day.atTime(8 + durationHours, 0), TimeTrackingEntry.PunchType.ENDE, TimeTrackingEntry.PunchSource.USER_CORRECTION);
+        var end = new TimeTrackingEntry(user, endTime, TimeTrackingEntry.PunchType.ENDE, TimeTrackingEntry.PunchSource.USER_CORRECTION);
         end.setId(endId);
-        var primaryTimes = new DailyTimeSummaryDTO.PrimaryTimes(day.atTime(8, 0).toLocalTime(), day.atTime(8 + durationHours, 0).toLocalTime(), false);
+        var primaryTimes = new DailyTimeSummaryDTO.PrimaryTimes(startTime.toLocalTime(), endTime.toLocalTime(), false);
         var result = new DailyTimeSummaryDTO(user.getUsername(), day, durationHours * 60, 0,
                 List.of(TimeTrackingEntryDTO.fromEntity(start), TimeTrackingEntryDTO.fromEntity(end)), null, false, primaryTimes);
         result.setExpectedMinutes(0);

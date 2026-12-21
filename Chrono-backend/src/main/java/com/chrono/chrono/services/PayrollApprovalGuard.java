@@ -113,7 +113,7 @@ public class PayrollApprovalGuard {
                             && PayrollReviewService.overlaps(other, slip.getPeriodStart(), slip.getPeriodEnd())) {
                         throw new IllegalStateException("Abrechnung #" + slip.getId() + " überschneidet sich mit Abrechnung #" + other.getId() + ". Bitte zuerst den Korrekturfall klären.");
                     }
-                    if (rollingWorkPeriodsOverlap(slip, other)) {
+                    if (workPeriodsConflict(slip, other)) {
                         throw new IllegalStateException("Der Arbeitszeitraum von Abrechnung #" + slip.getId()
                                 + " überschneidet sich mit Abrechnung #" + other.getId() + ".");
                     }
@@ -160,7 +160,7 @@ public class PayrollApprovalGuard {
             if (other.isCorrection() || candidate == other || candidate.getId() != null && candidate.getId().equals(other.getId())) continue;
             if (rolling || other.hasRollingWorkPeriod()) {
                 String document = (other.isApproved() ? "der freigegebenen Abrechnung #" : "dem Entwurf #") + other.getId();
-                if (rollingWorkPeriodsOverlap(candidate, other)) return "Der Arbeitszeitraum überschneidet sich mit " + document + ".";
+                if (workPeriodsConflict(candidate, other)) return "Der Arbeitszeitraum überschneidet sich mit " + document + ".";
                 if (!candidate.isHoursOnly() && !other.isHoursOnly()
                         && PayrollReviewService.overlaps(other, candidate.getPeriodStart(), candidate.getPeriodEnd()))
                     return "Der Lohnmonat überschneidet sich mit " + document + ".";
@@ -183,6 +183,20 @@ public class PayrollApprovalGuard {
                 return "Der Arbeitszeitraum muss am " + requiredEnd + " enden, am Tag vor Abrechnung #" + later.getId() + ".";
         }
         return null;
+    }
+
+    private static boolean workPeriodsConflict(Payslip candidate, Payslip other) {
+        return rollingWorkPeriodsOverlap(candidate, other) && (!candidate.isHoursOnly()
+                || hoursClosingBoundary(other, candidate.effectiveWorkPeriodStart(), candidate.effectiveWorkPeriodEnd()) == null);
+    }
+
+    static LocalDate hoursClosingBoundary(Payslip approved, LocalDate start, LocalDate end) {
+        if (!approved.isApproved() || !approved.isHoursOnly() || start == null || end == null || start.isAfter(end)) return null;
+        LocalDate approvedStart = approved.effectiveWorkPeriodStart();
+        LocalDate approvedEnd = approved.effectiveWorkPeriodEnd();
+        if (approvedStart == null || approvedEnd == null || approvedStart.isAfter(approvedEnd)) return null;
+        if (approvedEnd.equals(start)) return start;
+        return approvedStart.equals(end) ? end : null;
     }
 
     static boolean rollingWorkPeriodsOverlap(Payslip first, Payslip second) {

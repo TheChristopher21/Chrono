@@ -93,6 +93,34 @@ class PayrollApprovalGuardTest {
         assertDoesNotThrow(() -> guard.validateWorkPeriodForCreation(december));
         assertDoesNotThrow(() -> guard.validate(List.of(december)));
     }
+    @Test void hoursClosingCanReuseOnlyTheBoundaryOfAnApprovedHoursClosing() {
+        LocalDate first = LocalDate.of(2026, 12, 1);
+        LocalDate boundary = LocalDate.of(2026, 12, 21);
+        Payslip previous = hoursClosing(1, first, boundary);
+        previous.setApproved(true);
+        Payslip next = hoursClosing(2, boundary, boundary.plusDays(1));
+        when(slips.findOriginalsForWorkPeriodCheckForUpdate(next.getUser(), true)).thenReturn(List.of(previous));
+        when(slips.findApprovedForUpdate(next.getUser())).thenReturn(List.of(previous));
+
+        assertEquals(boundary, PayrollApprovalGuard.hoursClosingBoundary(previous, boundary, boundary.plusDays(1)));
+        assertEquals(first, PayrollApprovalGuard.hoursClosingBoundary(previous, first.minusDays(1), first));
+        assertDoesNotThrow(() -> guard.validateWorkPeriodForCreation(next));
+        assertDoesNotThrow(() -> guard.validate(List.of(next)));
+
+        next.setWorkPeriodStart(boundary.minusDays(1));
+        assertThrows(IllegalStateException.class, () -> guard.validateWorkPeriodForCreation(next));
+        assertThrows(IllegalStateException.class, () -> guard.validate(List.of(next)));
+    }
+    @Test void twoPendingHoursClosingsCannotShareBoundaryAtCreationOrBatchApproval() {
+        LocalDate boundary = LocalDate.of(2026, 12, 21);
+        Payslip previous = hoursClosing(1, boundary.minusDays(1), boundary);
+        Payslip next = hoursClosing(2, boundary, boundary.plusDays(1));
+        when(slips.findOriginalsForWorkPeriodCheckForUpdate(next.getUser(), true)).thenReturn(List.of(previous));
+
+        assertNull(PayrollApprovalGuard.hoursClosingBoundary(previous, boundary, boundary.plusDays(1)));
+        assertThrows(IllegalStateException.class, () -> guard.validateWorkPeriodForCreation(next));
+        assertThrows(IllegalStateException.class, () -> guard.validate(List.of(previous, next)));
+    }
     @Test void rejectsTwoDraftsInTheSamePayrollMonthEvenWithDisjointWork() {
         Payslip first = draft(1);
         rolling(first, 12, "2026-11-20", "2026-11-30");
@@ -138,6 +166,23 @@ class PayrollApprovalGuardTest {
         slip.setPeriodEnd(month.atEndOfMonth());
         slip.setWorkPeriodStart(LocalDate.parse(workStart));
         slip.setWorkPeriodEnd(LocalDate.parse(workEnd));
+    }
+
+    private Payslip hoursClosing(long id, LocalDate workStart, LocalDate workEnd) {
+        Payslip slip = draft(id);
+        slip.setPeriodStart(workStart);
+        slip.setPeriodEnd(workEnd);
+        slip.setWorkPeriodStart(workStart);
+        slip.setWorkPeriodEnd(workEnd);
+        slip.setSettledWorkMinutes(60);
+        slip.setGrossSalary(0.0);
+        slip.setDeductions(0.0);
+        slip.setNetSalary(0.0);
+        slip.setEmployerContributions(0.0);
+        slip.setEarnings(List.of());
+        slip.setDeductionsList(List.of());
+        slip.setEmployerContribList(List.of());
+        return slip;
     }
 
     @Test void rejectsAccumulatedOvertimeBeyondBalance() {

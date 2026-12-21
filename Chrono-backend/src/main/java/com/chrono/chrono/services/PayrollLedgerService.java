@@ -32,6 +32,10 @@ public class PayrollLedgerService {
         return approved(user).stream().filter(p -> !p.isCorrection() && !p.isHoursOnly())
                 .sorted(Comparator.comparing(Payslip::getPeriodStart).thenComparing(Payslip::getId)).toList();
     }
+
+    List<Payslip> approvedHoursClosings(User user) {
+        return approved(user).stream().filter(Payslip::isHoursOnly).toList();
+    }
     public Payslip latest(Payslip original) {
         return approved(original.getUser()).stream()
                 .filter(p -> Objects.equals(p.getCorrectionOfId(), original.getId())).max(Comparator.comparing(Payslip::getId)).orElse(original);

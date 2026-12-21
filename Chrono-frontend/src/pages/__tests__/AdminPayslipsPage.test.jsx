@@ -387,6 +387,7 @@ describe('AdminPayslipsPage', () => {
     fireEvent.change(section.getByLabelText('Auszahlung'), { target: { value: '2026-12-24' } });
     const mode = section.getByLabelText('Nur Stunden abschliessen');
     expect(mode).not.toBeChecked();
+    expect(section.queryByText(/das bisherige Enddatum als neues Startdatum wählen/)).not.toBeInTheDocument();
     await user.click(section.getByRole('button', { name: 'Abrechnung erstellen' }));
     expect(await section.findByRole('alert')).toHaveTextContent(financialError);
     await user.click(section.getByRole('button', { name: 'Vorschau berechnen' }));
@@ -394,6 +395,7 @@ describe('AdminPayslipsPage', () => {
     expect(section.getByRole('button', { name: 'Abrechnung erstellen' })).toBeDisabled();
 
     await user.click(mode);
+    expect(section.getByText(/das bisherige Enddatum als neues Startdatum wählen/)).toBeInTheDocument();
     expect(section.queryByLabelText('Auszahlung')).not.toBeInTheDocument();
     expect(section.queryByLabelText('Ueberstunden auszahlen')).not.toBeInTheDocument();
     expect(section.queryByText('Bestätigte Lohnregeln fehlen.')).not.toBeInTheDocument();
