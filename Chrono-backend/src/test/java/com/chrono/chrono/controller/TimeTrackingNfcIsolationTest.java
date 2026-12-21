@@ -7,6 +7,7 @@ import com.chrono.chrono.repositories.UserRepository;
 import com.chrono.chrono.repositories.VacationRequestRepository;
 import com.chrono.chrono.services.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -50,6 +51,7 @@ class TimeTrackingNfcIsolationTest {
         ReflectionTestUtils.setField(tracking, "timeTrackingEntryRepository", entries);
         ReflectionTestUtils.setField(tracking, "userRepository", userRepository);
         ReflectionTestUtils.setField(tracking, "vacationRequestRepository", vacations);
+        ReflectionTestUtils.setField(tracking, "entities", mock(EntityManager.class));
         // Balance calculation is covered separately; exercise the existing punch persistence path here.
         doNothing().when(tracking).rebuildUserBalance(any());
         UserService users = mock(UserService.class);
