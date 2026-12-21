@@ -12,7 +12,8 @@ describe('dataRefresh mutation classification', () => {
     it.each([
         ['/api/timetracking/punch', 'post', ['time']],
         ['/api/admin/timetracking/editDay/alex/2026-09-01', 'put', ['time']],
-        ['/api/correction/approve/3', 'post', ['requests', 'time']],
+        ['/api/correction/approve/3', 'post', ['requests', 'time', 'payroll']],
+        ['/api/payroll/time-corrections/exports', 'post', ['payroll']],
         ['/api/vacation/7', 'put', ['absence', 'time', 'schedule']],
         ['/api/sick-leave/7', 'delete', ['absence', 'time', 'schedule']],
         ['/api/admin/users', 'post', ['people', 'schedule']],

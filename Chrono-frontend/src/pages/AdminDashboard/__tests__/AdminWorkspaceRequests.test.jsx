@@ -7,9 +7,9 @@ const apiMock = vi.hoisted(() => ({ get: vi.fn(), delete: vi.fn() }));
 vi.mock('../../../utils/api', () => ({ default: apiMock }));
 const t = (_key, fallback) => fallback;
 const users = [
-    { username: 'mirjam', firstName: 'Mirjam', lastName: 'Burkart', departmentName: 'Atelier' },
-    { username: 'luca', firstName: 'Luca', lastName: 'Meier', departmentName: 'Atelier' },
-    { username: 'jonas', firstName: 'Jonas', lastName: 'Weber', departmentName: 'Beratung' },
+    { username: 'mirjam', firstName: 'Mirjam', lastName: 'Burkart', department: 'Atelier' },
+    { username: 'luca', firstName: 'Luca', lastName: 'Meier', department: 'Atelier' },
+    { username: 'jonas', firstName: 'Jonas', lastName: 'Weber', department: 'Beratung' },
 ];
 const correction = (id, extra = {}) => ({ id, username: 'mirjam', requestDate: '2026-09-14', reason: 'Termin dauerte länger.',
     originalTimestamp: '2026-09-10T16:30:00', desiredTimestamp: '2026-09-10T16:45:00',
@@ -28,9 +28,17 @@ const choose = key => fireEvent.click(within(list().querySelector(`[data-request
 const change = (label, value) => fireEvent.change(screen.getByRole('combobox', { name: label }), { target: { value } });
 const note = value => fireEvent.change(screen.getByRole('textbox', { name: 'Kommentar zur Entscheidung' }), { target: { value } });
 const deferred = () => { let resolve, reject; const promise = new Promise((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; };
+const timeImpact = (revision = 'revision-1') => ({
+    status: 'PENDING', revision,
+    before: { workedMinutes: 480, breakMinutes: 30, expectedMinutes: 480 },
+    after: { workedMinutes: 495, breakMinutes: 30, expectedMinutes: 480 },
+    workedMinutesDelta: 15, breakMinutesDelta: 0, expectedMinutesDelta: 0,
+});
 
 beforeEach(() => {
-    apiMock.get.mockReset().mockResolvedValue({ data: 12 });
+    apiMock.get.mockReset().mockImplementation(url => Promise.resolve({
+        data: url.endsWith('/impact') ? timeImpact() : url.endsWith('/estimate') ? null : 12,
+    }));
     apiMock.delete.mockReset().mockResolvedValue({ data: {} });
     HTMLElement.prototype.scrollIntoView = vi.fn();
 });
@@ -52,7 +60,7 @@ describe('AdminWorkspaceRequests', () => {
         await act(async () => {});
     });
 
-    it('shows saved originals and a previous day when no exact stamp was linked', () => {
+    it('shows saved originals and a previous day when no exact stamp was linked', async () => {
         mount(props({ allCorrections: [correction(1), correction(2, {
             originalTimestamp: null, originalPunchType: null,
             originalDayEntries: [
@@ -68,6 +76,7 @@ describe('AdminWorkspaceRequests', () => {
         expect(within(details).queryByText('Kein ursprünglicher Stempel')).not.toBeInTheDocument();
         expect(within(details).getAllByText((_text, element) => element.tagName === 'STRONG' && element.textContent === '10.09.2026 · 16:45')).toHaveLength(2);
         expect(within(details).getAllByText('Termin dauerte länger.', { exact: false })).toHaveLength(1);
+        await within(details).findByRole('table', { name: 'Zeitvergleich in Stunden und Minuten' });
     });
 
     it('sorts one mixed list by real dates, keeps equal-date order stable, and distinguishes the request day from arrival', async () => {
@@ -142,9 +151,10 @@ describe('AdminWorkspaceRequests', () => {
         expect(rowKeys()).toHaveLength(1);
         expect(screen.getAllByText('Gestempelt')).toHaveLength(3);
         expect(screen.queryByRole('button', { name: 'Genehmigen' })).not.toBeInTheDocument();
+        await screen.findByRole('table', { name: 'Zeitvergleich in Stunden und Minuten' });
     });
 
-    it('keeps advanced date filters collapsed by default and preserves their values and the decision draft when collapsed', () => {
+    it('keeps advanced date filters collapsed by default and preserves their values and the decision draft when collapsed', async () => {
         mount(props({ allCorrections: [correction(1), correction(2, { desiredTimestamp: '2026-09-11T17:00:00' })] }));
         expect(screen.queryByRole('combobox', { name: 'Datumsbasis' })).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Weitere Filter' })).toHaveAttribute('aria-expanded', 'false');
@@ -157,7 +167,7 @@ describe('AdminWorkspaceRequests', () => {
         const scrollRegion = screen.getByRole('region', { name: 'Antragsdetails' });
         expect(within(scrollRegion).getByText('Gestempelt')).toBeInTheDocument();
         expect(within(scrollRegion).queryByRole('button', { name: 'Genehmigen' })).not.toBeInTheDocument();
-        expect(screen.getByRole('button', { name: 'Genehmigen' })).toBeEnabled();
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Genehmigen' })).toBeEnabled());
         expect(screen.getByRole('textbox', { name: 'Kommentar zur Entscheidung' })).toHaveValue('Entscheidung vorbereitet');
         fireEvent.click(screen.getByRole('button', { name: 'Weitere Filter · aktiv' }));
         expect(screen.getByLabelText('Datum eingrenzen')).toHaveValue('2026-09-10');
@@ -175,8 +185,9 @@ describe('AdminWorkspaceRequests', () => {
         expect(details).toHaveTextContent('Früh begonnen'); expect(details).toHaveTextContent('Später beendet');
         expect(details).not.toHaveTextContent('Anderer Tag');
         note('Tageskorrektur geprüft');
+        expect(await within(details).findByRole('table', { name: 'Zeitvergleich in Stunden und Minuten' })).toHaveTextContent('+0:15');
         fireEvent.click(screen.getByRole('button', { name: 'Genehmigen' }));
-        await waitFor(() => expect(input.onApproveCorrection).toHaveBeenCalledExactlyOnceWith(1, 'Tageskorrektur geprüft'));
+        await waitFor(() => expect(input.onApproveCorrection).toHaveBeenCalledExactlyOnceWith(1, 'Tageskorrektur geprüft', 'revision-1'));
         await screen.findByRole('alert');
         expect(rowKeys()).toHaveLength(1);
         change('Status', 'approved');
@@ -184,6 +195,30 @@ describe('AdminWorkspaceRequests', () => {
         expect(screen.getAllByText('Gestempelt')).toHaveLength(2);
         expect(screen.queryByRole('button', { name: 'Genehmigen' })).not.toBeInTheDocument();
         expect(input.onReload).toHaveBeenCalledOnce();
+        await screen.findByRole('table', { name: 'Zeitvergleich in Stunden und Minuten' });
+        await act(async () => {});
+    });
+
+    it('refreshes a stale comparison and keeps the draft for a deliberate second approval', async () => {
+        const stale = { response: { status: 409 } };
+        const approve = vi.fn().mockRejectedValueOnce(stale).mockResolvedValueOnce(undefined);
+        apiMock.get.mockImplementationOnce(() => Promise.resolve({ data: timeImpact() }))
+            .mockImplementationOnce(() => Promise.resolve({ data: timeImpact('revision-2') }));
+        const input = props({ currentUser: { roles: ['ROLE_ADMIN'], pagePermissions: { adminDashboard: 'MANAGE' } },
+            allCorrections: [correction(1)], onApproveCorrection: approve });
+        mount(input);
+        note('Bitte übernehmen');
+        const button = screen.getByRole('button', { name: 'Genehmigen' });
+        expect(button).toBeDisabled();
+        await waitFor(() => expect(button).toBeEnabled());
+        fireEvent.click(button);
+        expect(await screen.findByRole('alert')).toHaveTextContent('Die Zeitgrundlage hat sich geändert.');
+        expect(screen.getByRole('textbox', { name: 'Kommentar zur Entscheidung' })).toHaveValue('Bitte übernehmen');
+        await waitFor(() => expect(button).toBeEnabled());
+        fireEvent.click(button);
+        await waitFor(() => expect(approve).toHaveBeenNthCalledWith(2, 1, 'Bitte übernehmen', 'revision-2'));
+        expect(approve).toHaveBeenNthCalledWith(1, 1, 'Bitte übernehmen', 'revision-1');
+        expect(apiMock.get).not.toHaveBeenCalledWith(expect.stringContaining('/estimate'), expect.anything());
     });
 
     it('isolates unknown desired dates, blocks their approval and permits individual denial', async () => {
@@ -204,6 +239,7 @@ describe('AdminWorkspaceRequests', () => {
     it('reconciles optimistic history with server decisions and does not reuse an overlay after a server reset', async () => {
         const input = props({ allCorrections: [correction(1), correction(2)], onReload: vi.fn().mockRejectedValue(new Error('offline')) });
         const { rerender } = mount(input); note('Lokale Notiz');
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Genehmigen' })).toBeEnabled());
         fireEvent.click(screen.getByRole('button', { name: 'Genehmigen' }));
         await screen.findByRole('alert'); change('Status', 'all');
         expect(screen.getAllByText(/Lokale Notiz/)).toHaveLength(2);
@@ -214,7 +250,7 @@ describe('AdminWorkspaceRequests', () => {
         expect(screen.getByText(/Zeitgleich abgelehnt/)).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Genehmigen' })).not.toBeInTheDocument();
         rerender(<div className="admin-workspace"><AdminWorkspaceRequests {...input} allCorrections={[correction(1), serverRows[1]]} /></div>);
-        expect(screen.getByRole('button', { name: 'Genehmigen' })).toBeEnabled();
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Genehmigen' })).toBeEnabled());
     });
 
     it('does not present an unloaded or failed initial inbox as zero open requests', () => {
@@ -302,6 +338,17 @@ describe('AdminWorkspaceRequests', () => {
         await act(async () => {});
     });
 
+    it('caps request decisions and deletion at the workspace grant', async () => {
+        const input = props({ currentUser: { roles: ['ROLE_ADMIN'], pagePermissions: { adminDashboard: 'MANAGE', adminDashboardWorkspace: 'VIEW' } }, allVacations: [vacation(5)] });
+        mount(input);
+        expect(screen.getByRole('button', { name: 'Genehmigen' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Urlaub löschen' })).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', { name: 'Genehmigen' }));
+        expect(input.onApproveVacation).not.toHaveBeenCalled();
+        expect(apiMock.delete).not.toHaveBeenCalled();
+        await act(async () => {});
+    });
+
     it('shows server vacation balances and only overlapping absences in the same team', async () => {
         const input = props({ allVacations: [vacation(5, '2026-09-20', { username: 'mirjam', endDate: '2026-09-25', halfDay: true }),
             vacation(6, '2026-09-23', { username: 'luca', endDate: '2026-09-29', approved: true }),
@@ -344,5 +391,6 @@ describe('AdminWorkspaceRequests', () => {
         expect(screen.getByRole('combobox', { name: 'Person' })).toHaveValue('mirjam');
         expect(screen.getByRole('combobox', { name: 'Status' })).toHaveValue('all');
         expect(screen.getByRole('textbox', { name: 'Kommentar zur Entscheidung' })).toHaveValue('Pane-Entwurf');
+        await act(async () => {});
     });
 });

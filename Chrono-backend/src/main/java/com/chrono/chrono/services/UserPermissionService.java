@@ -30,6 +30,7 @@ public class UserPermissionService {
     public static final String PAGE_PMS = "pms";
     public static final String PAGE_PMS_SETTINGS = "pmsSettings";
     public static final String PAGE_ADMIN_DASHBOARD = "adminDashboard";
+    public static final String PAGE_ADMIN_DASHBOARD_WORKSPACE = "adminDashboardWorkspace";
     public static final String PAGE_ADMIN_USERS = "adminUsers";
     public static final String PAGE_ADMIN_CHANGE_PASSWORD = "adminChangePassword";
     public static final String PAGE_ADMIN_CUSTOMERS = "adminCustomers";
@@ -60,6 +61,7 @@ public class UserPermissionService {
             PAGE_PMS,
             PAGE_PMS_SETTINGS,
             PAGE_ADMIN_DASHBOARD,
+            PAGE_ADMIN_DASHBOARD_WORKSPACE,
             PAGE_ADMIN_USERS,
             PAGE_ADMIN_CHANGE_PASSWORD,
             PAGE_ADMIN_CUSTOMERS,
@@ -84,6 +86,7 @@ public class UserPermissionService {
     private static final Set<String> ADMIN_ONLY_PAGES = Set.of(
             PAGE_PMS_SETTINGS,
             PAGE_ADMIN_DASHBOARD,
+            PAGE_ADMIN_DASHBOARD_WORKSPACE,
             PAGE_ADMIN_USERS,
             PAGE_ADMIN_CUSTOMERS,
             PAGE_ADMIN_TASKS,
@@ -136,6 +139,7 @@ public class UserPermissionService {
         resolved.putAll(sanitizeRawPermissions(user.getPagePermissions()));
         applyRoleRestrictions(user, resolved);
         applyFeatureRestrictions(user, resolved);
+        limitDashboardWorkspacePermission(resolved);
         return resolved;
     }
 
@@ -151,6 +155,7 @@ public class UserPermissionService {
         LinkedHashMap<String, String> defaults = defaultPermissionsFor(user);
         applyRoleRestrictions(user, defaults);
         applyFeatureRestrictions(user, defaults);
+        limitDashboardWorkspacePermission(defaults);
         return defaults;
     }
 
@@ -164,7 +169,8 @@ public class UserPermissionService {
             return true;
         }
 
-        return sanitized.keySet().containsAll(PAGE_ORDER)
+        return PAGE_ORDER.stream().filter(page -> !PAGE_ADMIN_DASHBOARD_WORKSPACE.equals(page))
+                .allMatch(sanitized::containsKey)
                 && sanitized.values().stream()
                 .allMatch(accessLevel -> ACCESS_NONE.equals(normalizeAccessLevel(accessLevel)));
     }
@@ -182,6 +188,7 @@ public class UserPermissionService {
         resolved.putAll(sanitizeRawPermissions(requestedPermissions));
         applyRoleRestrictions(user, resolved);
         applyFeatureRestrictions(user, resolved);
+        limitDashboardWorkspacePermission(resolved);
         return resolved;
     }
 
@@ -243,6 +250,7 @@ public class UserPermissionService {
         if (isAdmin(user)) {
             defaults.put(PAGE_PMS_SETTINGS, ACCESS_MANAGE);
             defaults.put(PAGE_ADMIN_DASHBOARD, ACCESS_MANAGE);
+            defaults.put(PAGE_ADMIN_DASHBOARD_WORKSPACE, ACCESS_MANAGE);
             defaults.put(PAGE_ADMIN_USERS, ACCESS_MANAGE);
             defaults.put(PAGE_ADMIN_CHANGE_PASSWORD, ACCESS_MANAGE);
             defaults.put(PAGE_ADMIN_KNOWLEDGE, ACCESS_MANAGE);
@@ -288,6 +296,14 @@ public class UserPermissionService {
         }
 
         return defaults;
+    }
+
+    private void limitDashboardWorkspacePermission(Map<String, String> permissions) {
+        String legacyAccess = permissions.getOrDefault(PAGE_ADMIN_DASHBOARD, ACCESS_NONE);
+        String workspaceAccess = permissions.getOrDefault(PAGE_ADMIN_DASHBOARD_WORKSPACE, ACCESS_NONE);
+        if (accessRank(workspaceAccess) > accessRank(legacyAccess)) {
+            permissions.put(PAGE_ADMIN_DASHBOARD_WORKSPACE, legacyAccess);
+        }
     }
 
     private LinkedHashMap<String, String> sanitizeRawPermissions(Map<String, String> rawPermissions) {

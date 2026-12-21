@@ -14,6 +14,13 @@ import java.util.Optional;
 
 public interface TimeTrackingEntryRepository extends JpaRepository<TimeTrackingEntry, Long> {
 
+    @Query("SELECT t FROM TimeTrackingEntry t JOIN FETCH t.user " +
+            "LEFT JOIN FETCH t.customer LEFT JOIN FETCH t.project LEFT JOIN FETCH t.task " +
+            "WHERE t.user.id IN :userIds AND t.entryTimestamp >= :start AND t.entryTimestamp < :end " +
+            "ORDER BY t.user.id, t.entryTimestamp, t.id")
+    List<TimeTrackingEntry> findDashboardEntries(@Param("userIds") List<Long> userIds,
+            @Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
+
     @Query("SELECT tte FROM TimeTrackingEntry tte WHERE tte.user = :user AND FUNCTION('DATE', tte.entryTimestamp) = :date ORDER BY tte.entryTimestamp ASC")
     List<TimeTrackingEntry> findByUserAndEntryDateOrderByEntryTimestampAsc(@Param("user") User user, @Param("date") LocalDate date);
 

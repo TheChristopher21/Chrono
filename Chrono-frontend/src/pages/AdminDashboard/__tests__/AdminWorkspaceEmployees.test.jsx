@@ -4,9 +4,9 @@ import AdminWorkspaceEmployees from '../AdminWorkspaceEmployees';
 
 const t = (_key, fallback) => fallback || _key;
 const users = [
-    { username: 'anna', firstName: 'Anna', lastName: 'Meier', departmentName: 'Atelier' },
-    { username: 'bea', firstName: 'Bea', lastName: 'Keller', departmentName: 'Beratung' },
-    { username: 'cleo', firstName: 'Cleo', lastName: 'Frei', departmentName: 'Atelier' },
+    { username: 'anna', firstName: 'Anna', lastName: 'Meier', department: 'Atelier' },
+    { username: 'bea', firstName: 'Bea', lastName: 'Keller', department: 'Beratung' },
+    { username: 'cleo', firstName: 'Cleo', lastName: 'Frei', department: 'Atelier' },
 ];
 const corrections = [1, 2].map(id => ({ id, username: 'anna', requestDate: '2026-09-10', reason: 'Fehler', desiredTimestamp: `2026-09-10T${id === 1 ? '08' : '17'}:00:00` }));
 const base = { t, users, corrections, balances: [{ username: 'anna', trackingBalance: -45 }, { username: 'bea', trackingBalance: 0 }],
@@ -19,6 +19,14 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 describe('employee action desk', () => {
+    it('shows and searches teams from the real API department field', () => {
+        render(<AdminWorkspaceEmployees {...base} />);
+        expect(within(row('bea')).getByText('Beratung')).toBeInTheDocument();
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Beratung' } });
+        expect(row('bea')).not.toBeNull();
+        expect(row('anna')).toBeNull();
+        expect(row('cleo')).toBeNull();
+    });
     it('prioritizes actual issues and counts a correction group as one request', () => {
         render(<AdminWorkspaceEmployees {...base} />);
         expect(document.querySelector('.aw-people-list > li')).toHaveAttribute('data-employee', 'cleo');
@@ -55,7 +63,7 @@ describe('employee action desk', () => {
     });
 
     it('keeps all employees reachable and resets the page for a narrower search', async () => {
-        const many = Array.from({ length: 15 }, (_, index) => ({ username: `person${index}`, firstName: `Person ${String(index).padStart(2, '0')}`, departmentName: 'Team' }));
+        const many = Array.from({ length: 15 }, (_, index) => ({ username: `person${index}`, firstName: `Person ${String(index).padStart(2, '0')}`, department: 'Team' }));
         render(<AdminWorkspaceEmployees {...base} users={many} />);
         expect(document.querySelectorAll('.aw-people-list > li')).toHaveLength(6);
         fireEvent.click(screen.getByRole('button', { name: 'Nächste Seite' }));

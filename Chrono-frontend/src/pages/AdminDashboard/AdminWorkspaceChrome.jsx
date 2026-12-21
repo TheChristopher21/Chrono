@@ -1,7 +1,10 @@
-import { useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import WorkspaceLink from '../../components/workspace/WorkspaceLink.jsx';
-import { PAGE_CATALOG, hasFeatureAccess, hasPageAccess, translatePageDefinition } from '../../utils/pageAccess.js';
+import { useWorkspacePaneActive } from '../../components/workspace/WorkspacePaneContext.jsx';
+import usePointerReorder from '../../hooks/usePointerReorder.js';
+import { hasFeatureAccess, hasPageAccess, translatePageDefinition } from '../../utils/pageAccess.js';
+import { defaultShortcutIcons, sidebarPages, useAdminWorkspaceShortcuts } from './AdminWorkspaceShortcuts.jsx';
 
 const ICON_PATHS = {
     grid: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -18,6 +21,8 @@ const ICON_PATHS = {
     arrow: 'M5 12h14 M12 5l7 7-7 7',
     chevron: 'M9 5l7 7-7 7',
     plus: 'M12 5v14 M5 12h14',
+    swap: 'M3 7h18 M17 3l4 4-4 4 M21 17H3 M7 13l-4 4 4 4',
+    check: 'm5 12 4 4L19 6',
     print: 'M6 9V3h12v6 M6 18H3V9h18v9h-3 M6 14h12v8H6z M17 11h.01',
     settings: 'M3 6h6 M13 6h8 M3 12h12 M19 12h2 M3 18h2 M9 18h12 M9 3v6 M15 9v6 M5 15v6',
     more: 'M5 12h.01 M12 12h.01 M19 12h.01',
@@ -35,11 +40,8 @@ export function AdminWorkspaceIcon({ name, className = '' }) {
 AdminWorkspaceIcon.propTypes = { name: PropTypes.string.isRequired, className: PropTypes.string };
 
 const TAB_ICONS = { overview: 'grid', requests: 'inbox', time: 'clock', calendar: 'calendar', employees: 'users', modules: 'modules' };
-const SHORTCUTS = [
-    { key: 'adminSchedule', icon: 'schedule' },
-    { key: 'adminPayslips', icon: 'payroll' },
-    { key: 'adminAnalytics', icon: 'chart' },
-];
+const SHORTCUTS_END = 'shortcuts-end';
+const OTHER_PAGES = 'other-pages';
 
 export function AdminWorkspaceSidebar({
     t, currentUser, activeTab, tabs, onOpenTab, onOpenEmployees, onCommand,
@@ -47,24 +49,74 @@ export function AdminWorkspaceSidebar({
 }) {
     const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
     const [pageSearch, setPageSearch] = useState('');
+    const [shortcutEditing, setShortcutEditing] = useState(false);
+    const [shortcutAnnouncement, setShortcutAnnouncement] = useState('');
     const secondaryNavId = useId();
+    const secondaryNavRef = useRef(null);
+    const preferences = useAdminWorkspaceShortcuts();
+    const paneActive = useWorkspacePaneActive();
     const accessiblePages = useMemo(() => {
         const paths = new Set();
-        return PAGE_CATALOG
-            .filter(page => !['adminDashboard', 'adminDashboardWorkspace'].includes(page.key))
+        return sidebarPages
             .filter(page => currentUser && hasFeatureAccess(currentUser, page.featureKey) && hasPageAccess(currentUser, page.key))
-            .sort((left, right) => left.order - right.order)
             .filter(page => { if (paths.has(page.path)) return false; paths.add(page.path); return true; })
-            .map(page => ({ ...translatePageDefinition(page, t), icon: SHORTCUTS.find(shortcut => shortcut.key === page.key)?.icon || 'modules' }));
+            .map(page => ({ ...translatePageDefinition(page, t), icon: defaultShortcutIcons.get(page.key) || 'modules' }));
     }, [currentUser, t]);
+    const pagesByKey = new Map(accessiblePages.map(page => [page.key, page]));
+    const shortcutKeys = preferences ? preferences.layout.filter(item => item.visible).map(item => item.id) : [...defaultShortcutIcons.keys()];
+    const shortcutKeySet = new Set(shortcutKeys);
     const matchingPages = accessiblePages.filter(page => `${page.label} ${page.description || ''}`.toLocaleLowerCase().includes(pageSearch.trim().toLocaleLowerCase()));
-    const shortcuts = SHORTCUTS.flatMap(shortcut => matchingPages.filter(page => page.key === shortcut.key));
-    const otherPages = matchingPages.filter(page => !SHORTCUTS.some(shortcut => shortcut.key === page.key));
+    const matchingByKey = new Map(matchingPages.map(page => [page.key, page]));
+    const shortcuts = shortcutKeys.map(key => matchingByKey.get(key)).filter(Boolean);
+    const otherPages = matchingPages.filter(page => !shortcutKeySet.has(page.key));
+    const canEditShortcuts = Boolean(preferences && accessiblePages.length);
+    const editingShortcuts = paneActive && canEditShortcuts && shortcutEditing;
+    const showShortcuts = shortcuts.length > 0 || (canEditShortcuts && (!pageSearch || editingShortcuts));
+
+    useEffect(() => {
+        if (!paneActive || !canEditShortcuts) setShortcutEditing(false);
+    }, [paneActive, canEditShortcuts]);
+
+    const moveShortcut = (key, target) => {
+        const page = pagesByKey.get(key);
+        if (!preferences || !page || !target || key === target) return;
+        const pinned = shortcutKeySet.has(key);
+        if (target === OTHER_PAGES && !pinned) return;
+        if (target !== OTHER_PAGES && target !== SHORTCUTS_END && !shortcutKeySet.has(target)) return;
+
+        const next = preferences.updateLayout(current => {
+            if (target === OTHER_PAGES) return current.map(item => item.id === key ? { ...item, visible: false } : item);
+            const originalIndex = current.findIndex(item => item.id === key);
+            if (originalIndex < 0) return current;
+            const ordered = [...current];
+            const [item] = ordered.splice(originalIndex, 1);
+            const targetIndex = target === SHORTCUTS_END
+                ? ordered.findLastIndex(entry => entry.visible) + 1
+                : (item.visible ? current : ordered).findIndex(entry => entry.id === target);
+            if (targetIndex < 0) return current;
+            ordered.splice(targetIndex, 0, { ...item, visible: true });
+            return ordered.map((entry, order) => ({ ...entry, order }));
+        });
+
+        if (target === OTHER_PAGES) {
+            setShortcutAnnouncement(t('adminWorkspace.shortcutRemoved', '{{name}} wurde aus dem Schnellzugriff entfernt.', { name: page.label }));
+        } else {
+            const position = next.filter(item => item.visible && pagesByKey.has(item.id)).findIndex(item => item.id === key) + 1;
+            setShortcutAnnouncement(t('adminWorkspace.moduleMoved', '{{name}} steht jetzt an Position {{position}}.', { name: page.label, position }));
+        }
+    };
+    const { draggedId, targetId, gripProps } = usePointerReorder({ enabled: editingShortcuts, rootRef: secondaryNavRef, onDrop: moveShortcut });
+
+    const changeShortcutMembership = (key, target) => {
+        moveShortcut(key, target);
+        window.requestAnimationFrame(() => secondaryNavRef.current?.querySelector(`[data-shortcut-key="${key}"] a`)?.focus());
+    };
     const orderedTabs = ['overview', 'requests', 'time', 'calendar']
         .map(id => tabs.find(tab => tab.id === id)).filter(Boolean);
     const employeeTab = tabs.find(tab => tab.id === 'employees');
     const moduleTab = tabs.find(tab => tab.id === 'modules');
-    const openTab = id => { onOpenTab(id); setMobileMoreOpen(false); };
+    const closeSecondaryNav = () => { setMobileMoreOpen(false); setShortcutEditing(false); };
+    const openTab = id => { onOpenTab(id); closeSecondaryNav(); };
     const renderTab = tab => (
         <button
             key={tab.id}
@@ -78,15 +130,35 @@ export function AdminWorkspaceSidebar({
             {Number(tab.count) > 0 && <span className="aw-nav-count">{tab.count}</span>}
         </button>
     );
-    const renderPage = page => (
+    const renderLink = page => (
         <WorkspaceLink key={page.key} to={page.path}
             className={`aw-nav-item${activePageKey === page.key ? ' is-active' : ''}`}
             aria-current={activePageKey === page.key ? 'page' : undefined}
-            onClick={() => setMobileMoreOpen(false)}>
+            draggable={editingShortcuts ? false : undefined}
+            onClick={closeSecondaryNav}>
             <AdminWorkspaceIcon name={page.icon} />
             <span>{page.label}</span>
         </WorkspaceLink>
     );
+    const renderPage = (page, index, pinned) => editingShortcuts ? (
+        <div key={page.key} data-shortcut-key={page.key} data-reorder-target={pinned ? page.key : undefined}
+            className={`aw-shortcut-entry${draggedId === page.key ? ' is-dragging' : ''}${targetId === page.key && draggedId !== page.key ? ' is-drop-target' : ''}`}>
+            <span className="aw-shortcut-grip" aria-hidden="true" {...gripProps(page.key)}>⠿</span>
+            {renderLink(page)}
+            <div className="aw-shortcut-actions">
+                {pinned && <>
+                    <button type="button" aria-label={t('adminWorkspace.moveModuleUp', '{{name}} nach oben verschieben', { name: page.label })}
+                        aria-disabled={index === 0} onClick={() => moveShortcut(page.key, shortcuts[index - 1]?.key)}>↑</button>
+                    <button type="button" aria-label={t('adminWorkspace.moveModuleDown', '{{name}} nach unten verschieben', { name: page.label })}
+                        aria-disabled={index === shortcuts.length - 1} onClick={() => moveShortcut(page.key, shortcuts[index + 1]?.key)}>↓</button>
+                </>}
+                <button type="button" aria-label={pinned
+                    ? t('adminWorkspace.removeShortcut', 'Aus dem Schnellzugriff entfernen: {{name}}', { name: page.label })
+                    : t('adminWorkspace.addShortcut', 'Zum Schnellzugriff hinzufügen: {{name}}', { name: page.label })}
+                    onClick={() => changeShortcutMembership(page.key, pinned ? OTHER_PAGES : SHORTCUTS_END)}>{pinned ? '−' : '+'}</button>
+            </div>
+        </div>
+    ) : renderLink(page);
 
     return (
         <aside className="aw-sidebar" aria-label={t('adminWorkspace.navigation', 'Arbeitsplatz-Navigation')}>
@@ -98,7 +170,7 @@ export function AdminWorkspaceSidebar({
                         type="button"
                         className={`aw-nav-item${activeTab === 'employees' ? ' is-active' : ''}`}
                         aria-current={activeTab === 'employees' ? 'page' : undefined}
-                        onClick={() => { if (onOpenEmployees) onOpenEmployees(); else onOpenTab('employees'); setMobileMoreOpen(false); }}
+                        onClick={() => { if (onOpenEmployees) onOpenEmployees(); else onOpenTab('employees'); closeSecondaryNav(); }}
                     >
                         <AdminWorkspaceIcon name="users" />
                         <span>{employeeTab?.label || t('adminWorkspace.employees', 'Mitarbeitende')}</span>
@@ -106,29 +178,40 @@ export function AdminWorkspaceSidebar({
                 )}
                 {moduleTab && renderTab(moduleTab)}
             </nav>
-            <button type="button" className="aw-mobile-more aw-nav-item" aria-expanded={mobileMoreOpen} aria-controls={secondaryNavId} onClick={() => setMobileMoreOpen(open => !open)}>
+            <button type="button" className="aw-mobile-more aw-nav-item" aria-expanded={mobileMoreOpen} aria-controls={secondaryNavId}
+                onClick={() => { if (mobileMoreOpen) closeSecondaryNav(); else setMobileMoreOpen(true); }}>
                 <AdminWorkspaceIcon name="more" />
                 <span>{t('adminWorkspace.quickAccessMore', 'Schnellzugriff & mehr')}</span>
             </button>
-            <div id={secondaryNavId} className={`aw-sidebar-secondary${mobileMoreOpen ? ' is-open' : ''}`}>
+            <div ref={secondaryNavRef} id={secondaryNavId} className={`aw-sidebar-secondary${mobileMoreOpen ? ' is-open' : ''}${editingShortcuts ? ' is-editing-shortcuts' : ''}`}>
                 <label className="aw-nav-search"><span>{t('adminWorkspace.searchPages', 'Bereich suchen')}</span>
                     <input type="search" value={pageSearch} onChange={event => setPageSearch(event.target.value)} placeholder={t('adminWorkspace.searchPages', 'Bereich suchen')} />
                 </label>
                 {pageSearch && !matchingPages.length && <p className="aw-sidebar-label">{t('adminWorkspace.noPages', 'Kein passender Bereich')}</p>}
-                {shortcuts.length > 0 && (
+                {showShortcuts && (
                     <div className="aw-shortcuts">
-                        <div className="aw-sidebar-label">{t('adminDashboard.quickAccess', 'Schnellzugriff')}</div>
-                        <nav aria-label={t('adminDashboard.quickAccess', 'Schnellzugriff')}>
-                            {shortcuts.map(renderPage)}
+                        <div className="aw-shortcut-heading">
+                            <div className="aw-sidebar-label">{t('adminDashboard.quickAccess', 'Schnellzugriff')}</div>
+                            {canEditShortcuts && <button className="aw-shortcut-toggle" type="button" onClick={() => setShortcutEditing(value => !value)}
+                                aria-label={editingShortcuts ? t('adminWorkspace.finishModuleSort', 'Fertig') : t('adminWorkspace.sortShortcuts', 'Schnellzugriff sortieren')}>
+                                {editingShortcuts ? t('adminWorkspace.finishModuleSort', 'Fertig') : t('adminWorkspace.sortShortcutsShort', 'Sortieren')}
+                            </button>}
+                        </div>
+                        {editingShortcuts && <p className="aw-shortcut-hint">{t('adminWorkspace.sortShortcutsHint', 'Ziehe Module hierher oder nutze die Pfeile und das Plus.')}</p>}
+                        <nav aria-label={t('adminDashboard.quickAccess', 'Schnellzugriff')} data-reorder-target={SHORTCUTS_END}
+                            className={targetId === SHORTCUTS_END ? 'is-drop-target' : undefined}>
+                            {shortcuts.map((page, index) => renderPage(page, index, true))}
                         </nav>
                     </div>
                 )}
-                {otherPages.length > 0 && <div className="aw-shortcuts">
+                {(otherPages.length > 0 || editingShortcuts) && <div className="aw-shortcuts">
                     <div className="aw-sidebar-label">{t('adminWorkspace.availablePages', 'Weitere Bereiche')}</div>
-                    <nav aria-label={t('adminWorkspace.availablePages', 'Weitere Bereiche')}>
-                        {otherPages.map(renderPage)}
+                    <nav aria-label={t('adminWorkspace.availablePages', 'Weitere Bereiche')} data-reorder-target={OTHER_PAGES}
+                        className={targetId === OTHER_PAGES && shortcutKeySet.has(draggedId) ? 'is-drop-target' : undefined}>
+                        {otherPages.map((page, index) => renderPage(page, index, false))}
                     </nav>
                 </div>}
+                <span className="aw-shortcut-announcement" role="status">{shortcutAnnouncement}</span>
                 <div className="aw-sidebar-bottom">
                     {canPunch && onPunch && (
                         <button type="button" className="aw-nav-item aw-punch-action" onClick={onPunch} disabled={isPunching} aria-busy={isPunching}>

@@ -72,6 +72,85 @@ describe('VacationCalendarAdmin employee vacation planning', () => {
     const queuedPeriods = (dialog) => within(dialog).queryByRole('list', { name: 'Vorgemerkte Zeiträume' });
     const dayButton = (dialog, label) => within(dialog).getByLabelText(label).closest('button');
 
+    it('names the sickness dialog, traps keyboard focus and restores its opener on Escape', async () => {
+        const user = userEvent.setup();
+        render(<VacationCalendarAdmin vacationRequests={[]} companyUsers={companyUsers} focusUsername="employee1" />);
+        const opener = screen.getByRole('button', { name: 'Krankheit für User melden' });
+        await user.click(opener);
+        const dialog = screen.getByRole('dialog', { name: 'Krankheit für Benutzer melden' });
+        const first = within(dialog).getByLabelText(/Startdatum/);
+        const last = within(dialog).getByRole('button', { name: 'Abbrechen' });
+        expect(first).toHaveFocus(); // The fixed employee picker is disabled and skipped.
+        last.focus();
+        await user.tab();
+        expect(first).toHaveFocus();
+        await user.tab({ shift: true });
+        expect(last).toHaveFocus();
+        await user.keyboard('{Escape}');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(opener).toHaveFocus();
+        expect(api.post).not.toHaveBeenCalled();
+    });
+
+    it('keeps Tab inside the vacation planner and returns focus when it closes', async () => {
+        const { user, dialog } = await openPlanner();
+        const opener = screen.getByRole('button', { name: 'Urlaub manuell erstellen' });
+        expect(within(dialog).getByLabelText(/Startdatum/)).toHaveFocus();
+        const first = within(dialog).getAllByRole('button').find(button => !button.disabled);
+        const close = within(dialog).getByRole('button', { name: 'Schließen' });
+        close.focus();
+        await user.tab();
+        expect(first).toHaveFocus();
+        await user.tab({ shift: true });
+        expect(close).toHaveFocus();
+        await user.keyboard('{Escape}');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(opener).toHaveFocus();
+    });
+
+    it('focuses the safe delete action and Escape closes only the nested confirmation', async () => {
+        const user = userEvent.setup();
+        const today = formatLocalDate(new Date());
+        render(<VacationCalendarAdmin vacationRequests={[{ id: 44, username: 'employee1', startDate: today,
+            endDate: today, approved: true, denied: false }]} companyUsers={companyUsers} />);
+        const marker = await screen.findByRole('button', { name: /Erika Mustermann/ });
+        await user.click(marker);
+        const edit = screen.getByRole('dialog', { name: 'Urlaubseintrag bearbeiten' });
+        const deleteOpener = within(edit).getByRole('button', { name: 'Urlaub loeschen' });
+        await user.click(deleteOpener);
+        const confirmation = screen.getByRole('dialog', { name: 'Abwesenheit loeschen bestaetigen' });
+        expect(edit).toHaveAttribute('inert');
+        expect(edit).toHaveAttribute('aria-hidden', 'true');
+        expect(confirmation.getAttribute('aria-labelledby')).not.toBe(edit.getAttribute('aria-labelledby'));
+        const cancel = within(confirmation).getByRole('button', { name: 'Abbrechen' });
+        const remove = within(confirmation).getByRole('button', { name: 'Ja, loeschen' });
+        expect(cancel).toHaveFocus();
+        await user.tab();
+        expect(remove).toHaveFocus();
+        await user.tab({ shift: true });
+        expect(cancel).toHaveFocus();
+        await user.keyboard('{Escape}');
+        expect(screen.queryByRole('dialog', { name: 'Abwesenheit loeschen bestaetigen' })).not.toBeInTheDocument();
+        expect(screen.getByRole('dialog', { name: 'Urlaubseintrag bearbeiten' })).toBe(edit);
+        expect(deleteOpener).toHaveFocus();
+        await user.keyboard('{Escape}');
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(marker).toHaveFocus();
+        expect(api.delete).not.toHaveBeenCalled();
+    });
+
+    it('blocks calendar writes and imperative creation for view-only dashboard access', async () => {
+        const ref = createRef();
+        render(<VacationCalendarAdmin ref={ref} vacationRequests={[]} companyUsers={companyUsers} focusUsername="employee1" canManage={false} />);
+        expect(screen.getByRole('button', { name: 'Urlaub manuell erstellen' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Krankheit für User melden' })).toBeDisabled();
+        await act(async () => { ref.current.createVacation({ username: 'employee1' }); ref.current.createSickLeave({ username: 'employee1' }); });
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+        expect(api.post).not.toHaveBeenCalled();
+        expect(api.put).not.toHaveBeenCalled();
+        expect(api.delete).not.toHaveBeenCalled();
+    });
+
     it('submits sickness only once while saving and reports a failed refresh separately', async () => {
         let finishSave;
         api.post.mockImplementation(() => new Promise(resolve => { finishSave = resolve; }));

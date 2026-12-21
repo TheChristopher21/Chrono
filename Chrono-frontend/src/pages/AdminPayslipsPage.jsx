@@ -3,10 +3,14 @@ import Navbar from '../components/Navbar';
 import api from '../utils/api';
 import '../styles/AdminPayslipsPageScoped.css';
 import { useTranslation, LanguageContext } from '../context/LanguageContext';
+import { useAuth } from '../context/AuthContext';
 import ScheduleAllModal from '../components/ScheduleAllModal';
+import { PayrollHoursCases } from '../components/HoursTrace';
 import PayrollReview from '../components/PayrollReview';
 import PayrollCorrectionForm from '../components/PayrollCorrectionForm';
 import { useRefreshOnMutation } from '../hooks/useRefreshOnMutation.js';
+import { useAdminWorkspaceShell } from './AdminDashboard/AdminWorkspaceShellContext.jsx';
+import { ACCESS_MANAGE, hasPageAccess } from '../utils/pageAccess';
 
 const emptyForm = {
   userId: '',
@@ -70,6 +74,7 @@ const getStatusMeta = (status, t = (key, fallback) => fallback ?? key) => {
 };
 
 const AdminPayslipsPage = () => {
+  const inWorkspace = useAdminWorkspaceShell();
   const [payslips, setPayslips] = useState([]);
   const [approvedSlips, setApprovedSlips] = useState([]);
   const [users, setUsers] = useState([]);
@@ -89,6 +94,7 @@ const AdminPayslipsPage = () => {
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState('');
   const { t } = useTranslation();
+  const { currentUser } = useAuth() ?? {};
   const { language } = useContext(LanguageContext);
   const [printLang, setPrintLang] = useState('de');
   const [scheduleVisible, setScheduleVisible] = useState(false);
@@ -498,18 +504,18 @@ const AdminPayslipsPage = () => {
   };
 
   return (
-    <div className="admin-payslips-page scoped-dashboard">
+    <div className={`admin-payslips-page scoped-dashboard${inWorkspace ? ' payroll-workspace-view' : ''}`}>
       <Navbar />
 
       <header className="payroll-hero">
         <div className="payroll-title-block">
-          <p className="payroll-eyebrow">{t('adminPayslips.centerEyebrow', 'Payroll-Center')}</p>
+          {!inWorkspace && <p className="payroll-eyebrow">{t('adminPayslips.centerEyebrow', 'Payroll-Center')}</p>}
           <h1>{t('adminPayslips.centerTitle', 'Lohnabrechnung')}</h1>
-          <p>{t('adminPayslips.centerSubtitle', 'Lohnabrechnungen erstellen, prüfen, freigeben und archivieren.')}</p>
+          {!inWorkspace && <p>{t('adminPayslips.centerSubtitle', 'Lohnabrechnungen erstellen, prüfen, freigeben und archivieren.')}</p>}
           <div className="payroll-run-summary">
             <span>{t('adminPayslips.employeeCount', '{{count}} Mitarbeitende', { count: totals.uniqueUsers || allPayslips.length })}</span>
             <span>{t('adminPayslips.nextPayout', 'Auszahlung {{date}}', { date: formatDate(totals.firstPayout) })}</span>
-            <span>{loading ? t('adminPayslips.refreshing', 'Aktualisiere...') : t('adminPayslips.ready', 'Bereit')}</span>
+            {(loading || !inWorkspace) && <span role={inWorkspace ? 'status' : undefined}>{loading ? t('adminPayslips.refreshing', 'Aktualisiere...') : t('adminPayslips.ready', 'Bereit')}</span>}
           </div>
         </div>
         <div className="payroll-hero-actions">
@@ -540,14 +546,14 @@ const AdminPayslipsPage = () => {
         />
       )}
 
-      <section className="payroll-process" aria-label={t('adminPayslips.process.ariaLabel', 'Payroll Prozess')}>
+      {!inWorkspace && <section className="payroll-process" aria-label={t('adminPayslips.process.ariaLabel', 'Payroll Prozess')}>
         {processSteps.map((step, index) => (
           <div className={`process-step ${index < 3 ? 'is-active' : ''}`} key={step}>
             <span>{index + 1}</span>
             <strong>{step}</strong>
           </div>
         ))}
-      </section>
+      </section>}
 
       <section className="payroll-kpi-grid" aria-label={t('adminPayslips.kpis.ariaLabel', 'Payroll Kennzahlen')}>
         <article className="payroll-kpi">
@@ -565,7 +571,7 @@ const AdminPayslipsPage = () => {
           <strong>{counts.approved}</strong>
           <small>{t('adminPayslips.kpis.approvedHint', 'PDF und Auszahlung bereit')}</small>
         </article>
-        <article className="payroll-kpi">
+        <article className="payroll-kpi payroll-kpi-total">
           <span>{t('adminPayslips.kpis.totalPayout', 'Auszahlung gesamt')}</span>
           {totals.currencies.length === 0 && <strong>–</strong>}
           {totals.currencies.map(amounts => <div key={amounts.currency}>
@@ -575,12 +581,18 @@ const AdminPayslipsPage = () => {
         </article>
       </section>
 
+      <PayrollHoursCases canManage={hasPageAccess(currentUser, 'adminPayslips', ACCESS_MANAGE)}
+        canOpenRequest={hasPageAccess(currentUser, 'adminDashboardWorkspace')}
+        canOpenPayslip={id => approvedSlips.some(item => item.id === id)}
+        onOpenPayslip={id => setDetailSlip(approvedSlips.find(item => item.id === id))} />
+
       <section className="payroll-workspace">
         <div className="payroll-tabs" role="tablist" aria-label={t('adminPayslips.statusFilter', 'Status Filter')}>
           {tabs.map(tab => (
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === tab.id}
               className={activeTab === tab.id ? 'is-active' : ''}
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
@@ -683,17 +695,20 @@ const AdminPayslipsPage = () => {
             <thead>
               <tr>
                 <th className="check-col">
-                  <input
-                    type="checkbox"
-                    aria-label={t('adminPayslips.selectVisible', 'Alle sichtbaren Abrechnungen auswaehlen')}
-                    checked={visiblePayslips.length > 0 && visiblePayslips.every(slip => selectedSet.has(slip.id))}
-                    onChange={toggleVisibleSelection}
-                  />
+                  <label className="select-visible">
+                    <input
+                      type="checkbox"
+                      aria-label={t('adminPayslips.selectVisible', 'Alle sichtbaren Abrechnungen auswaehlen')}
+                      checked={visiblePayslips.length > 0 && visiblePayslips.every(slip => selectedSet.has(slip.id))}
+                      onChange={toggleVisibleSelection}
+                    />
+                    {inWorkspace && <span aria-hidden="true">{t('common.selectAll', 'Alle auswählen')}</span>}
+                  </label>
                 </th>
                 <th>{t('employee', 'Mitarbeiter')}</th>
                 <th>{t('period', 'Zeitraum')}</th>
-                <th>{t('adminPayslips.gross', 'Brutto')}</th>
-                <th>{t('adminPayslips.net', 'Netto')}</th>
+                <th className="amount-col">{t('adminPayslips.gross', 'Brutto')}</th>
+                <th className="amount-col net-col">{t('adminPayslips.net', 'Netto')}</th>
                 <th>{t('common.status', 'Status')}</th>
                 <th>{t('adminPayslips.payout', 'Auszahlung')}</th>
                 <th className="actions-col">{t('actions', 'Aktion')}</th>
@@ -716,7 +731,7 @@ const AdminPayslipsPage = () => {
                         aria-label={t('adminPayslips.selectEmployeeSlip', '{{name}} auswaehlen', { name: getEmployeeName(slip) })}
                       />
                     </td>
-                    <td data-label={t('employee', 'Mitarbeiter')}>
+                    <td data-label={t('employee', 'Mitarbeiter')} className="employee-col">
                       <button type="button" className="employee-link" onClick={() => setDetailSlip(slip)}>
                         <strong>{getEmployeeName(slip)}</strong>
                         {slip.correctionOfId && <span>Differenzbeleg zu #{slip.correctionOfId}</span>}
@@ -725,18 +740,18 @@ const AdminPayslipsPage = () => {
                           : t('adminPayslips.financialPayroll', 'Lohnabrechnung')}</span>
                       </button>
                     </td>
-                    <td data-label={t('period', 'Zeitraum')}>{formatDate(slip.periodStart)} - {formatDate(slip.periodEnd)}</td>
-                    <td data-label={t('adminPayslips.gross', 'Brutto')} className={Number(slip.grossSalary) < 0 ? 'amount-negative' : ''}>
+                    <td data-label={t('period', 'Zeitraum')} className="period-col">{formatDate(slip.periodStart)} - {formatDate(slip.periodEnd)}</td>
+                    <td data-label={t('adminPayslips.gross', 'Brutto')} className={`amount-col${Number(slip.grossSalary) < 0 ? ' amount-negative' : ''}`}>
                       {formatCurrency(slip.grossSalary, currency)}
                     </td>
-                    <td data-label={t('adminPayslips.net', 'Netto')} className={Number(slip.netSalary) < 0 ? 'amount-negative' : ''}>
+                    <td data-label={t('adminPayslips.net', 'Netto')} className={`amount-col net-col${Number(slip.netSalary) < 0 ? ' amount-negative' : ''}`}>
                       {formatCurrency(slip.netSalary, currency)}
                       {Number(slip.netSalary) < 0 && <span className="inline-warning">{slip.correctionOfId ? 'Rückforderung / Verrechnung' : t('adminPayslips.negativeNetSalary', 'Negativer Nettolohn')}</span>}
                     </td>
                     <td data-label={t('common.status', 'Status')}>
                       <span className={`status-chip status-${statusMeta.tone}`}>{statusMeta.label}</span>
                     </td>
-                    <td data-label={t('adminPayslips.payout', 'Auszahlung')}>{formatDate(slip.payoutDate)}</td>
+                    <td data-label={t('adminPayslips.payout', 'Auszahlung')} className="date-col">{formatDate(slip.payoutDate)}</td>
                     <td data-label={t('actions', 'Aktion')} className="actions-col">
                       {status === 'approved' ? (
                         <button type="button" className="compact-action" onClick={() => printPdf(slip.id)}>PDF</button>
@@ -747,6 +762,7 @@ const AdminPayslipsPage = () => {
                         type="button"
                         className="icon-action"
                         aria-label={t('adminPayslips.moreActions', 'Weitere Aktionen')}
+                        aria-expanded={menuOpenId === slip.id}
                         onClick={() => setMenuOpenId(menuOpenId === slip.id ? null : slip.id)}
                       >
                         ...

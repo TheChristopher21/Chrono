@@ -82,6 +82,6 @@ describe('Login', () => {
         await userEvent.type(screen.getByLabelText(/Passwort/i), 'secret');
         await userEvent.click(screen.getByRole('button', { name: /Login/i }));
 
-        expect(mockNavigate).toHaveBeenCalledWith('/admin/dashboard', { replace: true });
+        expect(mockNavigate).toHaveBeenCalledWith('/admin/dashboard-neu', { replace: true });
     });
 });

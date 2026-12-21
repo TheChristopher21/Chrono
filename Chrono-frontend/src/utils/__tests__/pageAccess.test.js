@@ -14,8 +14,8 @@ import {
     normalizePagePermissionsForRole,
 } from '../pageAccess.js';
 
-describe('superadmin dashboard access', () => {
-    it.each(['ROLE_ADMIN', 'ROLE_USER', 'ROLE_PAYROLL_ADMIN'])('does not allow %s page grants to bypass the superadmin role', (role) => {
+describe('new admin dashboard access', () => {
+    it.each(['ROLE_USER', 'ROLE_PAYROLL_ADMIN'])('does not allow %s page grants to bypass the admin role', (role) => {
         const user = { roles: [role], pagePermissions: { adminDashboardWorkspace: ACCESS_MANAGE } };
         expect(hasPageAccess(user, 'adminDashboardWorkspace', ACCESS_VIEW)).toBe(false);
         expect(hasPageAccess(user, 'adminDashboardWorkspace', ACCESS_MANAGE)).toBe(false);
@@ -23,6 +23,34 @@ describe('superadmin dashboard access', () => {
         expect(buildDefaultPagePermissions(role).adminDashboardWorkspace).toBe(ACCESS_NONE);
         expect(normalizePagePermissionsForRole(role, [], user.pagePermissions).adminDashboardWorkspace).toBe(ACCESS_NONE);
         expect(getPermissionSectionsForRole(role).flatMap(section => section.pages).some(page => page.key === 'adminDashboardWorkspace')).toBe(false);
+    });
+
+    it.each([ACCESS_VIEW, ACCESS_MANAGE])('inherits the existing admin dashboard %s grant for old accounts', (access) => {
+        const user = { roles: ['ROLE_ADMIN'], pagePermissions: { adminDashboard: access } };
+        expect(hasPageAccess(user, 'adminDashboardWorkspace', ACCESS_VIEW)).toBe(true);
+        expect(hasPageAccess(user, 'adminDashboardWorkspace', ACCESS_MANAGE)).toBe(access === ACCESS_MANAGE);
+        expect(getDashboardPagesForContext(user, 'admin').some(page => page.key === 'adminDashboardWorkspace')).toBe(true);
+        expect(buildDefaultPagePermissions('ROLE_ADMIN').adminDashboardWorkspace).toBe(ACCESS_MANAGE);
+        expect(normalizePagePermissionsForRole('ROLE_ADMIN', [], user.pagePermissions).adminDashboardWorkspace).toBe(access);
+        expect(getPermissionSectionsForRole('ROLE_ADMIN').flatMap(section => section.pages).some(page => page.key === 'adminDashboardWorkspace')).toBe(true);
+    });
+
+    it('keeps explicit new-dashboard denial and never increases the shared legacy permission', () => {
+        const admin = { roles: ['ROLE_ADMIN'], pagePermissions: { adminDashboard: ACCESS_MANAGE, adminDashboardWorkspace: ACCESS_NONE } };
+        expect(hasPageAccess(admin, 'adminDashboardWorkspace')).toBe(false);
+        expect(hasPageAccess(admin, 'adminDashboard', ACCESS_MANAGE)).toBe(true);
+        admin.pagePermissions = { adminDashboard: ACCESS_VIEW, adminDashboardWorkspace: ACCESS_MANAGE };
+        expect(hasPageAccess(admin, 'adminDashboardWorkspace')).toBe(true);
+        expect(hasPageAccess(admin, 'adminDashboardWorkspace', ACCESS_MANAGE)).toBe(false);
+        expect(normalizePagePermissionsForRole('ROLE_ADMIN', [], admin.pagePermissions).adminDashboardWorkspace).toBe(ACCESS_VIEW);
+        admin.pagePermissions.adminDashboard = ACCESS_NONE;
+        expect(hasPageAccess(admin, 'adminDashboardWorkspace')).toBe(false);
+    });
+
+    it.each([null, '', 'invalid'])('does not inherit over an explicitly invalid workspace grant (%s)', access => {
+        const admin = { roles: ['ROLE_ADMIN'], pagePermissions: { adminDashboard: ACCESS_MANAGE, adminDashboardWorkspace: access } };
+        expect(hasPageAccess(admin, 'adminDashboardWorkspace')).toBe(false);
+        expect(normalizePagePermissionsForRole('ROLE_ADMIN', [], admin.pagePermissions).adminDashboardWorkspace).toBe(ACCESS_NONE);
     });
 
     it('grants a superadmin access without requiring a new server permission', () => {
@@ -72,7 +100,7 @@ describe('hasProjectsFeature', () => {
 });
 
 describe('getDefaultLandingPage', () => {
-    it('sends admins to the admin dashboard before the personal dashboard', () => {
+    it('sends authorized admins to the new dashboard before the personal dashboard', () => {
         const admin = {
             roles: ['ROLE_ADMIN'],
             pagePermissions: {
@@ -81,6 +109,8 @@ describe('getDefaultLandingPage', () => {
             },
         };
 
+        expect(getDefaultLandingPage(admin)).toBe(getRouteForPage('adminDashboardWorkspace'));
+        admin.pagePermissions.adminDashboardWorkspace = ACCESS_NONE;
         expect(getDefaultLandingPage(admin)).toBe(getRouteForPage('adminDashboard'));
     });
 

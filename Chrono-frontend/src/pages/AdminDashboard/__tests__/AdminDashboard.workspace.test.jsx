@@ -101,8 +101,8 @@ import { WorkspaceTabsProvider, useWorkspaceTabs } from '../../../components/wor
 import WorkspaceRouteViews from '../../../components/workspace/WorkspaceRouteViews.jsx';
 
 const people = [
-    { username: 'Mirjam', firstName: 'Mirjam', lastName: 'Burkart', departmentName: 'Atelier', includeInTimeTracking: true },
-    { username: 'Jonas', firstName: 'Jonas', lastName: 'Weber', departmentName: 'Beratung', includeInTimeTracking: true },
+    { username: 'Mirjam', firstName: 'Mirjam', lastName: 'Burkart', department: 'Atelier', includeInTimeTracking: true },
+    { username: 'Jonas', firstName: 'Jonas', lastName: 'Weber', department: 'Beratung', includeInTimeTracking: true },
 ];
 const vacations = [{ id: 12, username: 'Mirjam', startDate: '2026-09-21', endDate: '2026-09-25', approved: false }, { id: 13, username: 'Jonas', approved: true }];
 const defaultGet = url => Promise.resolve({ data: url === '/api/ui/preferences/APP_TABS' ? { revision: 0, payload: { tabs: [] } } : url.endsWith('/users') ? people
@@ -157,6 +157,7 @@ describe('separate admin workspace integration', () => {
         await act(async () => {});
         expect(screen.getByRole('heading', { name: 'Admin-Dashboard' })).toBeInTheDocument();
         expect(container.querySelector('.admin-workspace')).toBeNull();
+        expect(mocks.api.get.mock.calls.some(([url]) => url === '/api/admin/timetracking/all-summaries')).toBe(true);
         expect(screen.getByTestId('scope-calendar')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Zeitprüfung' }));
         expect(screen.getByTestId('location')).toHaveTextContent('/admin/dashboard?tab=time');
@@ -164,6 +165,7 @@ describe('separate admin workspace integration', () => {
 
     it('filters real data consistently and keeps time-review navigation in the new route', async () => {
         mount(); await loaded();
+        expect(mocks.api.get.mock.calls.some(([url]) => url === '/api/admin/timetracking/all-summaries')).toBe(false);
         expect(data().vacations).toEqual([12, 13]);
         expect(screen.getByTestId('scope-workspace-calendar')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Team Atelier' }));

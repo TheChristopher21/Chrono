@@ -1,6 +1,8 @@
 // src/pages/PayslipsPage.jsx
-import { useState, useEffect } from 'react';
+import { Fragment, useEffect, useId, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
+import { PayslipHoursComposition } from '../components/HoursTrace';
 import api from '../utils/api';
 import { useTranslation } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
@@ -13,7 +15,13 @@ import "../styles/UserPayslipsPageScoped.css"; // <— NEU
 const PayslipsPage = () => {
     const { t } = useTranslation();
     const { currentUser } = useAuth();
-    const isAdmin = currentUser?.roles?.includes('ROLE_ADMIN');
+    const [searchParams] = useSearchParams();
+    const requestedId = searchParams.get('payslipId');
+    const requestedSlip = /^\d+$/.test(requestedId ?? '') ? requestedId : null;
+    const isAdmin = !requestedSlip && currentUser?.roles?.includes('ROLE_ADMIN');
+    const [selection, setSelection] = useState(null);
+    const expandedSlip = selection?.requestedSlip === requestedSlip ? selection.id : requestedSlip;
+    const detailsPrefix = useId();
 
     // States...
     const [pendingSlips, setPendingSlips] = useState([]);
@@ -211,17 +219,24 @@ const PayslipsPage = () => {
                                     </tr>
                                     </thead>
                                     <tbody>
-                                    {approvedSlips.map(ps => (
-                                        <tr key={ps.id}>
+                                    {approvedSlips.map(ps => {
+                                        const isExpanded = !isAdmin && expandedSlip === String(ps.id);
+                                        const detailsId = `${detailsPrefix}-payslip-${ps.id}`;
+                                        return <Fragment key={ps.id}>
+                                        <tr>
                                             {isAdmin && <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td>}
                                             <td data-label={t('payslips.period')}>{ps.periodStart} – {ps.periodEnd}{ps.correctionOfId && <div>Differenzbeleg zu #{ps.correctionOfId}{Number(ps.netSalary) < 0 ? ' · Rückforderung / Verrechnung' : ''}</div>}</td>
                                             <td data-label={t('payslips.gross')}>{ps.grossSalary?.toFixed(2)} {ps.currency || 'CHF'}</td><td data-label={t('payslips.net')}>{ps.netSalary?.toFixed(2)} {ps.currency || 'CHF'}</td>
                                             <td data-label={t('payslips.payoutDate')}>{ps.payoutDate}</td>
                                             <td className="actions-col">
+                                                {!isAdmin && <button type="button" className="button-secondary user-payslip-composition-toggle" aria-expanded={isExpanded} aria-controls={isExpanded ? detailsId : undefined}
+                                                    onClick={() => setSelection({ requestedSlip, id: isExpanded ? null : String(ps.id) })}>{t('hoursTrace.composition', 'Zusammensetzung')}</button>}
                                                 <button type="button" className="button-primary" onClick={() => printPdf(ps.id)}>{t('payslips.print')}</button>
                                             </td>
                                         </tr>
-                                    ))}
+                                        {isExpanded && <tr className="user-payslip-composition"><td colSpan={5} id={detailsId}><PayslipHoursComposition payslipId={ps.id} /></td></tr>}
+                                        </Fragment>;
+                                    })}
                                     </tbody>
                                 </table>
                             </div>

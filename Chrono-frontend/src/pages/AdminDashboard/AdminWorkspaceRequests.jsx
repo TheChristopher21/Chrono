@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { originalDayText, originalTimeHeading } from './correctionOriginalTime';
 import ModalOverlay from '../../components/ModalOverlay';
+import { PayrollImpactEstimate, TimeCorrectionImpact, useHoursTrace } from '../../components/HoursTrace';
 import api from '../../utils/api';
-import { ACCESS_MANAGE, hasPageAccess } from '../../utils/pageAccess';
+import { ACCESS_MANAGE, hasFeatureAccess, hasPageAccess } from '../../utils/pageAccess';
 import { getUserDisplayName, getUserSearchText } from '../../utils/userDisplay';
 import { formatRequestAdmin } from '../../utils/correctionActor';
 import { formatDate, formatTime, minutesToHHMM } from './adminDashboardUtils';
-import { workspaceAbsences, workspaceDate } from './adminWorkspaceData';
+import { workspaceAbsences, workspaceDate, workspaceDepartment } from './adminWorkspaceData';
 import AdminWorkspaceVacationBalance from './AdminWorkspaceVacationBalance';
 import { AdminWorkspaceIcon } from './AdminWorkspaceChrome';
 import { buildWorkspaceRequestRows, matchesRequestDate, requestEntryKey, requestStatus, sortWorkspaceRequestRows } from './adminWorkspaceRequestsData';
@@ -30,7 +31,7 @@ export default function AdminWorkspaceRequests({
     allSickLeaves = EMPTY, loading = false, loadError = '', onRetry, onReload,
     onApproveVacation, onDenyVacation, onApproveCorrection, onDenyCorrection,
     onOpenEmployee, onOpenInTimeReview, vacationOpenSignal = 0, correctionOpenSignal = 0,
-    focusedRequest, employeeFilter = '', onEmployeeFilterChange,
+    focusedRequest, employeeFilter = '', onEmployeeFilterChange, active = true,
 }) {
     const id = useId();
     const [type, setType] = useState('all');
@@ -59,7 +60,7 @@ export default function AdminWorkspaceRequests({
     const detailRef = useRef(null);
     const cancelDeleteRef = useRef(null);
     const deleteOpener = useRef(null);
-    const canManage = hasPageAccess(currentUser, 'adminDashboard', ACCESS_MANAGE);
+    const canManage = hasPageAccess(currentUser, 'adminDashboardWorkspace', ACCESS_MANAGE);
     const writesDisabled = !canManage || loading || Boolean(loadError) || Boolean(savingKey);
     const rows = useMemo(() => buildWorkspaceRequestRows(allVacations, allCorrections, decisions, deletedIds), [allVacations, allCorrections, decisions, deletedIds]);
     const nameOf = username => getUserDisplayName(username, users, username || t('unknown', 'Unbekannt'));
@@ -76,6 +77,13 @@ export default function AdminWorkspaceRequests({
         && matchesRequestDate(row, dateFilter, dateBasis)), dateBasis, direction, sortBy), [rows, type, status, employeeFilter, search, users, dateFilter, dateBasis, direction, sortBy]);
     const selected = visibleRows.find(row => row.key === selectedKey) || visibleRows[0] || null;
     const approvalScopeUnknown = selected?.type === 'correction' && !selected.approvalDay;
+    const selectedCorrection = selected?.type === 'correction' && (selected.pendingEntries[0]
+        ?? selected.entries.find(entry => String(entry.id) === String(focusedRequest?.id)) ?? selected.entries[0]);
+    const impact = useHoursTrace(active && selectedCorrection?.id ? `/api/correction/${selectedCorrection.id}/impact` : null);
+    const impactRevision = impact.data?.status === 'PENDING' && impact.data.reason !== 'PROPOSED_STAMPS_INVALID'
+        ? impact.data.revision : null;
+    const canSeePayroll = hasFeatureAccess(currentUser, 'payroll') && hasPageAccess(currentUser, 'adminPayslips');
+    const estimate = useHoursTrace(impactRevision && canSeePayroll ? `/api/payroll/time-corrections/${selectedCorrection.id}/estimate` : null);
 
     useEffect(() => {
         if (selected?.key !== selectedKey) setSelectedKey(selected?.key || null);
@@ -147,15 +155,17 @@ export default function AdminWorkspaceRequests({
     const decide = async approve => {
         if (!selected || writesDisabled || busy.current) return;
         const row = selected;
-        if (approve && row.type === 'correction' && !row.approvalDay) return;
+        const approvesWholeDay = approve && row.type === 'correction';
+        if (approvesWholeDay && (!row.approvalDay || !impactRevision)) return;
         const callback = row.type === 'vacation' ? approve ? onApproveVacation : onDenyVacation : approve ? onApproveCorrection : onDenyCorrection;
         if (!callback || !row.pendingEntries.length) return;
         const comment = (notes[row.key] || '').trim();
         busy.current = true; setSavingKey(row.key); setDecisionError(null); setFeedback(''); setRefreshError('');
         try {
-            const approvesWholeDay = approve && row.type === 'correction';
             const writes = approvesWholeDay ? row.pendingEntries.slice(0, 1) : row.pendingEntries;
-            const results = await Promise.allSettled(writes.map(entry => Promise.resolve().then(() => callback(entry.id, comment))));
+            const results = await Promise.allSettled(writes.map(entry => Promise.resolve().then(() => (
+                approvesWholeDay ? callback(entry.id, comment, impactRevision) : callback(entry.id, comment)
+            ))));
             const successes = approvesWholeDay ? results[0].status === 'fulfilled' ? row.pendingEntries : []
                 : writes.filter((_, index) => results[index].status === 'fulfilled');
             setDecisions(previous => ({ ...previous, ...Object.fromEntries(successes.map(entry => [requestEntryKey(row.type, entry.id), { approved: approve, comment }])) }));
@@ -163,12 +173,22 @@ export default function AdminWorkspaceRequests({
             if (failures.length) {
                 const prefix = successes.length ? `${successes.length} ${successes.length === 1
                     ? t('adminWorkspaceRequests.savedChange', 'Änderung gespeichert') : t('adminWorkspaceRequests.savedChanges', 'Änderungen gespeichert')}. ` : '';
-                setDecisionError({ key: row.key, message: prefix + errorMessage(failures[0].reason, t('adminWorkspaceRequests.saveFailed', 'Die Entscheidung konnte nicht gespeichert werden.')) });
+                if (approvesWholeDay && failures[0].reason?.response?.status === 409) {
+                    impact.reload();
+                    estimate.reload();
+                    setDecisionError({ key: row.key, message: t('hoursTrace.previewChanged', 'Die Zeitgrundlage hat sich geändert. Bitte prüfe die aktualisierte Vorschau und bestätige erneut.') });
+                    await reloadAfterWrite();
+                } else {
+                    setDecisionError({ key: row.key, message: prefix + errorMessage(failures[0].reason, t('adminWorkspaceRequests.saveFailed', 'Die Entscheidung konnte nicht gespeichert werden.')) });
+                }
             } else {
                 setFeedback(`${nameOf(row.username)}: ${approve ? t('adminWorkspaceRequests.approvedFeedback', 'Antrag genehmigt.') : t('adminWorkspaceRequests.deniedFeedback', 'Antrag abgelehnt.')}`);
                 setNotes(previous => { const next = { ...previous }; delete next[row.key]; return next; });
             }
-            if (successes.length) await reloadAfterWrite();
+            if (successes.length) {
+                if (row.type === 'correction') impact.reload();
+                await reloadAfterWrite();
+            }
         } finally { busy.current = false; setSavingKey(null); }
     };
     const closeDelete = () => {
@@ -192,9 +212,9 @@ export default function AdminWorkspaceRequests({
         requestDate: row.requestDate, ...(row.type === 'correction' ? { entries: row.entries } : {}) });
     const overlaps = useMemo(() => {
         if (selected?.type !== 'vacation' || !selected.startDate || !selected.endDate) return [];
-        const team = users.find(user => user.username === selected.username)?.departmentName?.trim();
+        const team = workspaceDepartment(users.find(user => user.username === selected.username));
         if (!team) return [];
-        const teamNames = new Set(users.filter(user => user.departmentName?.trim() === team).map(user => user.username));
+        const teamNames = new Set(users.filter(user => workspaceDepartment(user) === team).map(user => user.username));
         return workspaceAbsences(allVacations, allSickLeaves).filter(absence => teamNames.has(absence.username)
             && !(absence.kind === 'vacation' && String(absence.id) === String(selected.id))
             && absence.startIso <= selected.endDate && absence.endIso >= selected.startDate);
@@ -285,12 +305,14 @@ export default function AdminWorkspaceRequests({
                             {entry.adminComment && <p className="awr-existing-note"><strong>{t('adminWorkspaceRequests.savedComment', 'Gespeicherter Kommentar')}: </strong>{entry.adminComment}</p>}
                         </article>)}
                         {sharedReason && <p className="awr-reason"><span>{t('reason', 'Grund')}</span>{sharedReason}</p>}
+                        <TimeCorrectionImpact query={impact} t={t} />
+                        {canSeePayroll && <PayrollImpactEstimate query={estimate} revision={impactRevision} t={t} />}
                     </div> : <>
                         {selected.reason && <p className="awr-existing-note"><strong>{t('reason', 'Grund')}: </strong>{selected.reason}</p>}
                         <p className="awr-vacation-options">{selected.vacation.halfDay ? t('adminDashboard.halfDayShort', '½ Tag') : t('adminWorkspace.fullDay', 'Ganztags')}{selected.vacation.companyVacation && ` · ${t('adminWorkspaceRequests.companyVacation', 'Betriebsferien')}`}{selected.vacation.usesOvertime && ` · ${t('adminWorkspace.overtimeLeave', 'Überstundenfrei')}`}{selected.vacation.usesOvertime && Number.isFinite(selected.vacation.overtimeDeductionMinutes) && ` · ${minutesToHHMM(selected.vacation.overtimeDeductionMinutes)} ${t('hours', 'Stunden')}`}</p>
                         {selected.vacation.adminNote && <p className="awr-existing-note"><strong>{t('userDashboard.adminNote', 'Admin-Notiz')}: </strong>{selected.vacation.adminNote}</p>}
                         <AdminWorkspaceVacationBalance username={selected.username} startDate={selected.startDate} endDate={selected.endDate} revision={allVacations} t={t} />
-                        {users.find(user => user.username === selected.username)?.departmentName?.trim() && <section className="awr-overlaps"><h4>{t('adminWorkspace.teamOverlap', 'Überschneidungen im Team')}</h4>{overlaps.length ? <ul>{overlaps.map(absence => <li key={absence.key}>{nameOf(absence.username)} · {displayPeriod(absence.startIso > selected.startDate ? absence.startIso : selected.startDate, absence.endIso < selected.endDate ? absence.endIso : selected.endDate)} · {absence.kind === 'sick' ? t('sick', 'Krank') : t('adminWorkspace.vacation', 'Urlaub')}{absence.halfDay ? ' · ½ Tag' : ''}</li>)}</ul> : <p>{t('adminWorkspace.noTeamOverlap', 'Keine Überschneidungen mit eingetragenen Team-Abwesenheiten.')}</p>}</section>}
+                        {workspaceDepartment(users.find(user => user.username === selected.username)) && <section className="awr-overlaps"><h4>{t('adminWorkspace.teamOverlap', 'Überschneidungen im Team')}</h4>{overlaps.length ? <ul>{overlaps.map(absence => <li key={absence.key}>{nameOf(absence.username)} · {displayPeriod(absence.startIso > selected.startDate ? absence.startIso : selected.startDate, absence.endIso < selected.endDate ? absence.endIso : selected.endDate)} · {absence.kind === 'sick' ? t('sick', 'Krank') : t('adminWorkspace.vacation', 'Urlaub')}{absence.halfDay ? ' · ½ Tag' : ''}</li>)}</ul> : <p>{t('adminWorkspace.noTeamOverlap', 'Keine Überschneidungen mit eingetragenen Team-Abwesenheiten.')}</p>}</section>}
                     </>}
                     </div>
                     <div className="awr-detail-footer">
@@ -298,7 +320,7 @@ export default function AdminWorkspaceRequests({
                         {selected.type === 'correction' && selected.pendingEntries.length > 1 && <p className="awr-hint">{selected.pendingEntries.length} {t('adminWorkspaceRequests.remainingChanges', 'offene Änderungen dieses Tages werden gemeinsam entschieden.')}</p>}
                         {approvalScopeUnknown && <p className="awr-hint">{t('adminWorkspaceRequests.unknownApprovalDay', 'Genehmigen ist gesperrt, weil der gewünschte Korrekturzeitpunkt fehlt oder ungültig ist. Ablehnen bleibt möglich.')}</p>}
                         {decisionError?.key === selected.key && <p role="alert" className="awr-error">{decisionError.message}</p>}
-                        <div className="awr-actions"><button type="button" className="awr-button" disabled={writesDisabled || !(selected.type === 'vacation' ? onDenyVacation : onDenyCorrection)} onClick={() => decide(false)}>{t('deny', 'Ablehnen')}</button><button type="button" className="awr-button awr-primary" disabled={writesDisabled || approvalScopeUnknown || !(selected.type === 'vacation' ? onApproveVacation : onApproveCorrection)} onClick={() => decide(true)}>{savingKey === selected.key ? t('saving', 'Wird gespeichert…') : t('approve', 'Genehmigen')}</button></div>
+                        <div className="awr-actions"><button type="button" className="awr-button" disabled={writesDisabled || !(selected.type === 'vacation' ? onDenyVacation : onDenyCorrection)} onClick={() => decide(false)}>{t('deny', 'Ablehnen')}</button><button type="button" className="awr-button awr-primary" disabled={writesDisabled || approvalScopeUnknown || (selected.type === 'correction' && !impactRevision) || !(selected.type === 'vacation' ? onApproveVacation : onApproveCorrection)} onClick={() => decide(true)}>{savingKey === selected.key ? t('saving', 'Wird gespeichert…') : t('approve', 'Genehmigen')}</button></div>
                     </div>}
                     {!canManage && <p className="awr-hint">{t('adminWorkspaceRequests.readOnly', 'Nur Ansicht: Entscheidungen und Löschen sind nicht freigegeben.')}</p>}
                     {selected.type === 'vacation' && <button type="button" className="awr-delete" disabled={writesDisabled} onClick={event => { deleteOpener.current = event.currentTarget; setDeleteTarget(selected.vacation); setDeleteError(''); }}>{t('adminWorkspaceRequests.deleteVacation', 'Urlaub löschen')}</button>}

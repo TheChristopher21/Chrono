@@ -98,17 +98,24 @@ class UiPreferencePayloadValidatorTest {
                     .put("size", scope.startsWith("workspace-") ? "full" : "M");
             layouts.set(scope, layout);
         }
+        ArrayNode moduleOrder = layouts.putObject("workspace-module-order").putArray("widgets");
+        moduleOrder.addObject().put("id", "adminPayslips").put("visible", true).put("order", 0).put("size", "M");
+        moduleOrder.addObject().put("id", "adminAnalytics").put("visible", true).put("order", 1).put("size", "M");
+        ArrayNode shortcuts = layouts.putObject("workspace-shortcut-order").putArray("widgets");
+        shortcuts.addObject().put("id", "adminAnalytics").put("visible", true).put("order", 0).put("size", "M");
+        shortcuts.addObject().put("id", "adminPayslips").put("visible", false).put("order", 1).put("size", "M");
 
         String serialized = validator.validateAndSerialize(
                 UserUiPreferenceArea.TIME_ADMIN_DASHBOARD, "ADMIN", payload);
 
-        assertEquals(9, payload.path("layouts").size());
+        assertEquals(11, payload.path("layouts").size());
         assertEquals(payload, validator.deserializeAndValidate(
                 UserUiPreferenceArea.TIME_ADMIN_DASHBOARD, "ADMIN", serialized));
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"workspace-time", "workspace-requests", "workspace-calendar", "workspace-modules"})
+    @ValueSource(strings = {"workspace-time", "workspace-requests", "workspace-calendar", "workspace-modules",
+            "workspace-module-order", "workspace-shortcut-order"})
     void workspaceAdminScopesDoNotExpandUserOrPmsDashboardScopes(String scope) {
         ObjectNode payload = dashboardPayload(scope);
         assertThrows(IllegalArgumentException.class, () -> validator.validateAndSerialize(
@@ -118,7 +125,8 @@ class UiPreferencePayloadValidatorTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"workspace", "workspace-overview", "workspace-settings", "workspace-time-extra"})
+    @ValueSource(strings = {"workspace", "workspace-overview", "workspace-settings", "workspace-time-extra",
+            "workspace-module-order-extra", "workspace-shortcut-order-extra"})
     void workspaceScopesRemainAnExactAllowlist(String scope) {
         assertThrows(IllegalArgumentException.class, () -> validator.validateAndSerialize(
                 UserUiPreferenceArea.TIME_ADMIN_DASHBOARD, "ADMIN", dashboardPayload(scope)));

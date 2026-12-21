@@ -136,8 +136,7 @@ export const PAGE_CATALOG = [
         label: "Neues Dashboard",
         description: "Neue Arbeitsübersicht für Zeitprüfung, Anträge und Urlaubsplanung.",
         path: "/admin/dashboard-neu",
-        requiredRole: "ROLE_SUPERADMIN",
-        audiences: ["superadmin"],
+        audiences: ["admin"],
         dashboardContexts: ["admin"],
         mobileContexts: [],
         order: 101,
@@ -426,6 +425,7 @@ const USER_DEFAULTS = {
 const ADMIN_DEFAULTS = {
     pmsSettings: ACCESS_MANAGE,
     adminDashboard: ACCESS_MANAGE,
+    adminDashboardWorkspace: ACCESS_MANAGE,
     adminUsers: ACCESS_MANAGE,
     adminChangePassword: ACCESS_MANAGE,
     adminKnowledge: ACCESS_MANAGE,
@@ -501,6 +501,16 @@ export const hasPageAccess = (user, pageKey, requiredLevel = ACCESS_VIEW) => {
     const requiredRole = PAGE_CATALOG.find((page) => page.key === pageKey)?.requiredRole;
     if (requiredRole && !user?.roles?.includes(requiredRole)) return false;
     if (isSuperAdminUser(user)) return true;
+    if (pageKey === 'adminDashboardWorkspace') {
+        if (!isAdminUser(user)) return false;
+        const legacyLevel = normalizeAccessLevel(user?.pagePermissions?.adminDashboard);
+        // Existing accounts inherit their actual dashboard permission. A new
+        // presentation never grants more access to the shared backend actions.
+        const workspaceLevel = normalizeAccessLevel(Object.prototype.hasOwnProperty.call(user?.pagePermissions ?? {}, 'adminDashboardWorkspace')
+            ? user.pagePermissions.adminDashboardWorkspace : legacyLevel);
+        const grantedRank = Math.min(ACCESS_RANK[legacyLevel], ACCESS_RANK[workspaceLevel]);
+        return grantedRank >= ACCESS_RANK[normalizeAccessLevel(requiredLevel)];
+    }
     const grantedLevel = normalizeAccessLevel(user?.pagePermissions?.[pageKey]);
     return (ACCESS_RANK[grantedLevel] ?? 0) >= (ACCESS_RANK[normalizeAccessLevel(requiredLevel)] ?? 0);
 };
@@ -621,7 +631,9 @@ export const normalizePagePermissionsForRole = (roleName, companyFeatureKeys = [
         }
 
         const baseValue = defaults[page.key] ?? ACCESS_NONE;
-        const requestedValue = normalizeAccessLevel(currentPermissions?.[page.key]);
+        const requestedValue = normalizeAccessLevel(page.key === 'adminDashboardWorkspace'
+            && !Object.prototype.hasOwnProperty.call(currentPermissions ?? {}, 'adminDashboardWorkspace')
+            ? currentPermissions?.adminDashboard : currentPermissions?.[page.key]);
         const requestedRank = ACCESS_RANK[requestedValue] ?? 0;
         const maxChoices = getAccessChoicesForPage(page.key);
         const maxValue = maxChoices[maxChoices.length - 1];
@@ -631,6 +643,12 @@ export const normalizePagePermissionsForRole = (roleName, companyFeatureKeys = [
         defaults[page.key] = effectiveValue || baseValue;
     });
 
+    if (normalizedRole === 'ROLE_ADMIN') {
+        const legacyRank = ACCESS_RANK[defaults.adminDashboard];
+        if (ACCESS_RANK[defaults.adminDashboardWorkspace] > legacyRank) {
+            defaults.adminDashboardWorkspace = defaults.adminDashboard;
+        }
+    }
     return defaults;
 };
 
@@ -670,6 +688,7 @@ export const getMobilePagesForContext = (user, context, t) => getDashboardPagesF
     .slice(0, 4);
 
 const LANDING_PRIORITY = [
+    "adminDashboardWorkspace",
     "adminDashboard",
     "dashboard",
     "pms",
@@ -706,7 +725,8 @@ export const getDefaultLandingPage = (user) => {
     if (!isSuperAdminUser(user)
         && isAdminUser(user)
         && hasPageAccess(user, "adminDashboard", ACCESS_VIEW)) {
-        return getRouteForPage("adminDashboard");
+        return getRouteForPage(hasPageAccess(user, "adminDashboardWorkspace", ACCESS_VIEW)
+            ? "adminDashboardWorkspace" : "adminDashboard");
     }
 
     if (hasPageAccess(user, "dashboard", ACCESS_VIEW)) {

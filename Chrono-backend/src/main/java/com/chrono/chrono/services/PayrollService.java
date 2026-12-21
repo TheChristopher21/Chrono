@@ -17,6 +17,7 @@ import com.chrono.chrono.services.TaxCalculationService;
 import com.chrono.chrono.services.accounting.AccountingService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -56,6 +57,7 @@ public class PayrollService {
     @jakarta.persistence.PersistenceContext
     private jakarta.persistence.EntityManager entities;
     @Autowired(required=false) private PayrollOpeningService openings;
+    @Autowired(required=false) private PayrollTimeTraceService timeTraces;
 
     private void audit(Payslip ps, String action, String author, String comment) {
         PayslipAudit log = new PayslipAudit(ps, action, author, comment);
@@ -177,7 +179,7 @@ public class PayrollService {
         return list;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void approveBatch(List<Long> ids, String comment) {
         if (ids == null || ids.isEmpty() || ids.size() > 500 || ids.stream().anyMatch(java.util.Objects::isNull)) {
             throw new IllegalArgumentException("Bitte zwischen 1 und 500 Abrechnungen auswählen.");
@@ -190,7 +192,7 @@ public class PayrollService {
         for (Payslip slip : batch.stream().sorted(java.util.Comparator.comparing(Payslip::getPeriodStart)).toList()) approveValidated(slip, comment);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void approveForUsers(List<Long> userIds, String comment) {
         List<Payslip> batch = userIds.stream().distinct().sorted()
                 .flatMap(id -> payslipRepository.findByUser(userRepository.findById(id).orElseThrow()).stream())
@@ -200,7 +202,7 @@ public class PayrollService {
         for (Payslip slip : batch.stream().sorted(java.util.Comparator.comparing(Payslip::getPeriodStart)).toList()) approveValidated(slip, comment);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void approvePayslip(Long id, String comment) {
         Payslip ps = payslipRepository.findById(id).orElseThrow();
         approvalGuard.validate(List.of(ps));
@@ -217,6 +219,7 @@ public class PayrollService {
         String pdf = pdfService.generatePayslipPdf(ps);
         ps.setPdfPath(pdf);
         payslipRepository.saveAndFlush(ps);
+        recordTimeTrace(ps);
         if (affectsTimeAccount(ps)) timeTrackingService.rebuildUserBalance(ps.getUser());
         accountingService.recordPayrollPosting(ps);
         audit(ps, "APPROVED", "ADMIN", comment);
@@ -226,9 +229,14 @@ public class PayrollService {
         // Cash/tax/SV-only documents do not change paid overtime. Preserve legacy approval behavior.
         return ps.isPayoutOvertime() || !PayrollCalculationService.VERSION.equals(ps.getCalculationVersion());
     }
+    private void recordTimeTrace(Payslip slip) {
+        // The approval guard already holds the employee lock. At READ_COMMITTED an export
+        // finished before that lock was acquired is visible to the trace lookup.
+        if (timeTraces != null) timeTraces.recordApproval(slip);
+    }
     private void activateOpenings(List<Payslip> batch) {if(openings!=null)batch.stream().filter(p->!p.isApproved()).forEach(openings::activateFor);}
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void approveAllForUser(Long userId, String comment) {
         User user = userRepository.findById(userId).orElseThrow();
         List<Payslip> slips = payslipRepository.findByUser(user).stream()
@@ -247,11 +255,12 @@ public class PayrollService {
         }
         if (!slips.isEmpty()) {
             payslipRepository.saveAllAndFlush(slips);
+            slips.forEach(this::recordTimeTrace);
         }
         if (slips.stream().anyMatch(PayrollService::affectsTimeAccount)) timeTrackingService.rebuildUserBalance(user);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void approveAll(String comment) {
         List<Payslip> slips = payslipRepository.findAll().stream()
                 .filter(ps -> !ps.isApproved())
@@ -269,6 +278,7 @@ public class PayrollService {
         }
         if (!slips.isEmpty()) {
             payslipRepository.saveAllAndFlush(slips);
+            slips.forEach(this::recordTimeTrace);
         }
 
         Set<Long> rebuiltUserIds = new HashSet<>();

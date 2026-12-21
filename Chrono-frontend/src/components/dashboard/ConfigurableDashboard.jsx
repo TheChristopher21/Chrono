@@ -3,6 +3,7 @@ import PropTypes from 'prop-types';
 import { ACCESS_VIEW, hasFeatureAccess, hasPageAccess } from '../../utils/pageAccess.js';
 import useDashboardPreferences, { DASHBOARD_WIDGET_SIZES } from '../../hooks/useDashboardPreferences.js';
 import FreeDashboardLayout from './FreeDashboardLayout.jsx';
+import { useTranslation } from '../../context/LanguageContext.jsx';
 import './ConfigurableDashboard.css';
 
 const DEFAULT_LABELS = {
@@ -22,6 +23,8 @@ const DEFAULT_LABELS = {
     loading: 'Einstellungen werden geladen',
     saving: 'Wird gespeichert …',
     empty: 'Für dieses Dashboard sind keine Bereiche verfügbar.',
+    fullWidth: 'Volle Breite',
+    position: 'Position',
 };
 
 const SIZE_LABELS = {
@@ -106,7 +109,12 @@ const ConfigurableDashboard = ({
     layoutMode = 'ordered',
     gridRowHeight = 72,
 }) => {
-    const labels = { ...DEFAULT_LABELS, ...(customLabels || {}) };
+    const { t } = useTranslation();
+    const labels = {
+        ...Object.fromEntries(Object.entries(DEFAULT_LABELS).map(([key, fallback]) => [key, t(`dashboardLayout.${key}`, fallback)])),
+        ...(customLabels || {}),
+    };
+    const sizeLabels = { ...SIZE_LABELS, full: labels.fullWidth };
     const editorId = useId();
     const [isEditing, setIsEditing] = useState(false);
     const [draggedId, setDraggedId] = useState(null);
@@ -168,7 +176,7 @@ const ConfigurableDashboard = ({
         updateLayout((current) => current.map((item) => (
             item.id === id ? { ...item, size } : item
         )));
-        announce(`${widget.title}: ${labels.size} ${SIZE_LABELS[size]}`);
+        announce(`${widget.title}: ${labels.size} ${sizeLabels[size]}`);
     };
 
     const moveWidgetToIndex = (id, targetIndex) => {
@@ -185,7 +193,7 @@ const ConfigurableDashboard = ({
             sorted.splice(boundedTarget, 0, moved);
             return sorted.map((item, order) => ({ ...item, order }));
         });
-        announce(`${widget.title}: Position ${targetIndex + 1}`);
+        announce(`${widget.title}: ${labels.position} ${targetIndex + 1}`);
     };
 
     const moveWidget = (id, direction) => {
@@ -298,7 +306,7 @@ const ConfigurableDashboard = ({
                                                 aria-label={`${labels.size}: ${widget.title}`}
                                             >
                                                 {allowedSizes.map((size) => (
-                                                    <option key={size} value={size}>{SIZE_LABELS[size]}</option>
+                                                    <option key={size} value={size}>{sizeLabels[size]}</option>
                                                 ))}
                                             </select>
                                         </label>
@@ -376,7 +384,7 @@ const ConfigurableDashboard = ({
                                             aria-label={`${labels.size}: ${widget.title}`}
                                         >
                                             {allowedSizes.map((size) => (
-                                                <option key={size} value={size}>{SIZE_LABELS[size]}</option>
+                                                <option key={size} value={size}>{sizeLabels[size]}</option>
                                             ))}
                                         </select>
                                         <button

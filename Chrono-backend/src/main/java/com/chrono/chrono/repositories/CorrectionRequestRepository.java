@@ -26,7 +26,13 @@ public interface CorrectionRequestRepository extends JpaRepository<CorrectionReq
     List<CorrectionRequest> findAllWithDetails();
     @Query("SELECT cr FROM CorrectionRequest cr LEFT JOIN FETCH cr.user u LEFT JOIN FETCH cr.targetEntry WHERE u.username = :username ORDER BY cr.requestDate DESC")
     List<CorrectionRequest> findByUserWithDetails(@Param("username") String username);
-    List<CorrectionRequest> findByUserAndDesiredTimestampBetweenAndApprovedIsFalseAndDeniedIsFalse(User user, LocalDateTime start, LocalDateTime end);
+    @Query("SELECT cr FROM CorrectionRequest cr WHERE cr.user = :user AND cr.desiredTimestamp >= :start "
+            + "AND cr.desiredTimestamp < :end AND cr.approved = false AND cr.denied = false ORDER BY cr.id")
+    List<CorrectionRequest> findByUserAndDesiredTimestampBetweenAndApprovedIsFalseAndDeniedIsFalse(
+            @Param("user") User user, @Param("start") LocalDateTime start, @Param("end") LocalDateTime end);
+
+    @Query("SELECT cr.id FROM CorrectionRequest cr WHERE cr.traceId = :traceId ORDER BY cr.id")
+    List<Long> findIdsByTraceId(@Param("traceId") String traceId);
 
     List<CorrectionRequest> findByApprovedFalseAndDeniedFalse();
     @Modifying

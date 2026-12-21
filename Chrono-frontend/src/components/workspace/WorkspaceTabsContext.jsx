@@ -479,13 +479,20 @@ export const WorkspaceTabsProvider = ({ children }) => {
     }, [commitState, currentUser, scope, t, visitTab]);
 
     const launchItems = useMemo(() => getWorkspaceLaunchItems(currentUser, t, scope), [currentUser, scope, t]);
-    const tabs = useMemo(() => state.tabs.filter((tab) => getWorkspaceScope(tab) === scope), [scope, state.tabs]);
-    const recentlyClosed = useMemo(() => state.recentlyClosed.filter((tab) => getWorkspaceScope(tab) === scope), [scope, state.recentlyClosed]);
+    // Labels are presentation metadata. Re-resolve them for the current language
+    // without restoring tabs, navigating, or changing the identity of cached panes.
+    const localizeTab = useCallback(tab => {
+        const title = typeof tab.customTitle === 'string' ? tab.customTitle : resolveWorkspaceRoute(tab.url, currentUser, t)?.title;
+        return title && title !== tab.title ? { ...tab, title } : tab;
+    }, [currentUser, t]);
+    const allTabs = useMemo(() => state.tabs.map(localizeTab), [localizeTab, state.tabs]);
+    const tabs = useMemo(() => allTabs.filter((tab) => getWorkspaceScope(tab) === scope), [scope, allTabs]);
+    const recentlyClosed = useMemo(() => state.recentlyClosed.filter((tab) => getWorkspaceScope(tab) === scope).map(localizeTab), [localizeTab, scope, state.recentlyClosed]);
     const activeTab = tabs.find((tab) => tab.id === state.activeTabId) ?? null;
 
     const value = useMemo(() => ({
         tabs,
-        allTabs: state.tabs,
+        allTabs,
         recentlyClosed,
         activeTabId: activeTab?.id ?? null,
         scope,
@@ -501,7 +508,7 @@ export const WorkspaceTabsProvider = ({ children }) => {
         closeOtherTabs,
         closeTabsToRight,
         restoreLastClosed,
-    }), [activateTab, activeTab, canHandleRoute, closeOtherTabs, closeTab, closeTabsToRight, launchItems, openRoute, recentlyClosed, reorderTab, restoreLastClosed, scope, state.tabs, tabs, togglePinned]);
+    }), [activateTab, activeTab, allTabs, canHandleRoute, closeOtherTabs, closeTab, closeTabsToRight, launchItems, openRoute, recentlyClosed, reorderTab, restoreLastClosed, scope, tabs, togglePinned]);
     return <WorkspaceTabsContext.Provider value={value}>{children}</WorkspaceTabsContext.Provider>;
 };
 

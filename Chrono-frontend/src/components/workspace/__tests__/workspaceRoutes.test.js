@@ -61,11 +61,14 @@ describe('workspaceRoutes', () => {
         expect(deserializeWorkspacePreference({ tabs: [{ id: 'classic', viewKey: 'adminDashboard', params: { tab: 'employees' } }] }, superadmin).tabs[0].url).toBe('/admin/dashboard');
     });
 
-    it('exposes the new launcher only to superadmins and rejects forged grants in direct links', () => {
+    it('exposes the new launcher to authorized admins and rejects forged grants without legacy access', () => {
         expect(getWorkspaceLaunchItems(superadmin)).toEqual(expect.arrayContaining([
             expect.objectContaining({ pageKey: 'adminDashboardWorkspace', label: 'Neues Dashboard', url: '/admin/dashboard-neu' }),
         ]));
-        const restricted = { ...user, pagePermissions: { ...user.pagePermissions, adminDashboardWorkspace: 'MANAGE' } };
+        expect(getWorkspaceLaunchItems(user).some(item => item.pageKey === 'adminDashboardWorkspace')).toBe(true);
+        expect(resolveWorkspaceRoute('/admin/dashboard-neu?tab=time', user)?.pageKey).toBe('adminDashboardWorkspace');
+        expect(resolveWorkspaceRoute('/admin/dashboard-neu/mitarbeiter/mirjam', user)?.persist).toBe(false);
+        const restricted = { ...user, pagePermissions: { ...user.pagePermissions, adminDashboard: 'NONE', adminDashboardWorkspace: 'MANAGE' } };
         expect(getWorkspaceLaunchItems(restricted).some(item => item.pageKey === 'adminDashboardWorkspace')).toBe(false);
         expect(resolveWorkspaceRoute('/admin/dashboard-neu', restricted)).toBeNull();
         expect(resolveWorkspaceRoute('/admin/dashboard-neu/mitarbeiter/mirjam', restricted)).toBeNull();
@@ -89,17 +92,25 @@ describe('workspaceRoutes', () => {
         ] }), superadmin).tabs[0].url).toBe('/admin/dashboard-neu');
     });
 
-    it('removes new dashboard tabs from local and remote restoration when the superadmin role is lost', () => {
+    it('removes new dashboard tabs from local and remote restoration when its permission is withdrawn', () => {
         const source = { activeTabId: 'new', tabs: [
             { ...resolveWorkspaceRoute('/admin/dashboard', superadmin), id: 'classic', pinned: false },
             { ...resolveWorkspaceRoute('/admin/dashboard-neu', superadmin), id: 'new', pinned: true },
         ] };
-        const restricted = { ...user, pagePermissions: { ...user.pagePermissions, adminDashboardWorkspace: 'MANAGE' } };
+        const restricted = { ...user, pagePermissions: { ...user.pagePermissions, adminDashboardWorkspace: 'NONE' } };
         const local = sanitizeStoredWorkspace(serializeWorkspace(source), restricted);
         const remote = deserializeWorkspacePreference(serializeWorkspacePreference(source), restricted);
         for (const restored of [local, remote]) {
             expect(restored.tabs.map(tab => tab.id)).toEqual(['classic']);
             expect(restored.activeTabId).toBe('classic');
+        }
+    });
+
+    it('restores authorized admin workspace tabs after the pilot restriction is lifted', () => {
+        const source = { tabs: [{ ...resolveWorkspaceRoute('/admin/dashboard-neu?tab=requests', user), id: 'new', pinned: true }], activeTabId: 'new' };
+        for (const restored of [sanitizeStoredWorkspace(serializeWorkspace(source), user), deserializeWorkspacePreference(serializeWorkspacePreference(source), user)]) {
+            expect(restored.tabs).toEqual([expect.objectContaining({ url: '/admin/dashboard-neu?tab=requests', pinned: true })]);
+            expect(restored.activeTabId).toBe('new');
         }
     });
 

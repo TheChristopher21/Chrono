@@ -481,6 +481,9 @@
   padding: 0;
 }
 
+.admin-payslips-page .select-visible { display: contents; }
+.select-visible > span { display: none; }
+
 .employee-link {
   min-height: auto;
   display: flex;
@@ -1119,3 +1122,440 @@
 .admin-payslips-page .payroll-review-note { line-height: 1.5; }
 .admin-payslips-page .payroll-review-table { overflow-x: auto; }
 .admin-payslips-page .payroll-review summary { cursor: pointer; padding: .75rem 0; }
+
+.admin-payslips-page.scoped-dashboard.payroll-workspace-view {
+  --pay-bg: var(--aw-bg);
+  --pay-surface: var(--aw-card);
+  --pay-surface-soft: var(--aw-soft);
+  --pay-text: var(--aw-text);
+  --pay-muted: var(--aw-muted);
+  --pay-border: var(--aw-border);
+  --pay-line: var(--aw-line);
+  --pay-primary: var(--aw-primary);
+  --pay-primary-hover: var(--aw-primary-hover);
+  --pay-primary-soft: var(--aw-primary-soft);
+  --pay-success: var(--aw-positive);
+  --pay-warning: var(--aw-warning);
+  --pay-warning-soft: var(--aw-warning-soft);
+  --pay-danger: var(--aw-negative);
+  --pay-danger-soft: var(--aw-danger-soft);
+  --pay-on-primary: #fff;
+  --pay-radius: 12px;
+  --pay-shadow: var(--aw-shadow);
+
+  min-height: 0;
+  gap: 1.25rem;
+  padding: clamp(1rem, 2.1vw, 2.25rem);
+  font-size: 0.9375rem;
+}
+
+[data-theme="dark"] .admin-payslips-page.scoped-dashboard.payroll-workspace-view {
+  --pay-on-primary: #1a1436;
+}
+
+.payroll-workspace-view > :is(.payroll-hero, .payroll-kpi-grid, .payroll-create-section, .payroll-workspace) {
+  width: 100%;
+  max-width: 112rem;
+  margin-inline: auto;
+}
+
+.payroll-workspace-view .payroll-hero {
+  padding: 0.15rem 0 0.25rem;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  align-items: center;
+  flex-flow: row wrap;
+}
+
+.payroll-workspace-view .payroll-title-block {
+  gap: 0.5rem;
+  flex: 1 1 19rem;
+  min-width: 0;
+}
+
+.payroll-workspace-view .payroll-hero h1 {
+  font-size: clamp(1.7rem, 2.55vw, 2.4rem);
+  font-weight: 750;
+  line-height: 1.1;
+  letter-spacing: -0.038em;
+  overflow-wrap: anywhere;
+}
+
+.payroll-workspace-view .payroll-run-summary {
+  gap: 0.3rem 0.65rem;
+  margin: 0;
+}
+
+.payroll-workspace-view .payroll-run-summary span {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.payroll-workspace-view .payroll-run-summary span + span::before {
+  content: '';
+  width: 0.23rem;
+  height: 0.23rem;
+  margin-inline-end: 0.65rem;
+  border-radius: 50%;
+  background: var(--pay-muted);
+}
+
+.payroll-workspace-view :is(button, input:not([type="checkbox"]), select) {
+  border-radius: 8px;
+}
+
+.payroll-workspace-view .primary-btn,
+.payroll-workspace-view .primary-btn:hover:not(:disabled) {
+  color: var(--pay-on-primary);
+}
+
+.payroll-workspace-view .secondary-btn {
+  color: var(--pay-text);
+  background: var(--pay-surface);
+  border-color: var(--pay-border);
+}
+
+.payroll-workspace-view .payroll-kpi-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  padding: 0;
+  background: var(--pay-border);
+  border: 1px solid var(--pay-border);
+  border-radius: var(--pay-radius);
+  overflow: hidden;
+}
+
+.payroll-workspace-view .payroll-kpi {
+  min-width: 0;
+  min-height: 6.85rem;
+  justify-content: start;
+  gap: 0.38rem;
+  padding: 0.95rem clamp(0.8rem, 1.45vw, 1.5rem);
+  border: 0;
+  border-radius: 0;
+  background: var(--pay-surface);
+}
+
+.payroll-workspace-view .payroll-kpi > span {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-weight: 650;
+}
+
+.payroll-workspace-view .payroll-kpi > span::before,
+.payroll-workspace-view .status-chip::before {
+  content: '';
+  width: 0.43rem;
+  height: 0.43rem;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.payroll-workspace-view .kpi-warning > span { color: var(--pay-warning); }
+.payroll-workspace-view .kpi-success > span { color: var(--pay-success); }
+.payroll-workspace-view .payroll-kpi-total > span { color: var(--pay-primary); }
+
+.payroll-workspace-view .payroll-kpi-total {
+  background: color-mix(in srgb, var(--pay-primary-soft) 48%, var(--pay-surface));
+}
+
+.payroll-workspace-view .payroll-kpi strong {
+  margin: 0;
+  font-size: clamp(1.3rem, 1.8vw, 1.82rem);
+  font-weight: 740;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.payroll-workspace-view .payroll-kpi small { font-weight: 500; }
+
+.payroll-workspace-view .payroll-workspace {
+  container: payroll-list / inline-size;
+  --pay-list-padding: clamp(0.8rem, 1.5vw, 1.35rem);
+  min-width: 0;
+  padding: 0;
+  box-shadow: none;
+}
+
+.payroll-workspace-view .payroll-tabs {
+  gap: 0.15rem 1.1rem;
+  margin: 0;
+  padding: 0 var(--pay-list-padding);
+  border-bottom: 1px solid var(--pay-line);
+}
+
+.payroll-workspace-view .payroll-tabs button {
+  position: relative;
+  min-height: 3rem;
+  padding: 0.48rem 0.05rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--pay-muted);
+  font-size: 0.86rem;
+}
+
+.payroll-workspace-view .payroll-tabs button.is-active {
+  color: var(--pay-primary);
+}
+
+.payroll-workspace-view .payroll-tabs button.is-active::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: currentColor;
+}
+
+.payroll-workspace-view .payroll-tabs button span {
+  min-width: 1.4rem;
+  min-height: 1.25rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--pay-surface-soft);
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.payroll-workspace-view .payroll-tabs button.is-active span { background: var(--pay-primary-soft); }
+
+.payroll-workspace-view .payroll-toolbar {
+  grid-template-columns: minmax(0, 1.55fr) repeat(3, minmax(0, 1fr)) minmax(0, 0.8fr);
+  gap: 0.7rem;
+  padding: 0.95rem var(--pay-list-padding) 0.6rem;
+  border: 0;
+  background: transparent;
+}
+
+.payroll-workspace-view .payroll-toolbar :is(label, input, select) { min-width: 0; }
+.payroll-workspace-view .payroll-toolbar :is(input, select) { background: var(--pay-surface-soft); }
+
+.payroll-workspace-view .toolbar-actions {
+  grid-column: 1 / -1;
+  justify-content: flex-start;
+  width: auto;
+  gap: 0.4rem;
+}
+
+.payroll-workspace-view :is(.toolbar-actions, .payroll-pagination) button {
+  min-height: 2.1rem;
+  padding: 0.3rem 0.65rem;
+  font-size: 0.82rem;
+}
+
+.payroll-workspace-view .saved-views {
+  padding: 0 var(--pay-list-padding) 0.85rem;
+  gap: 0.3rem;
+}
+
+.payroll-workspace-view .saved-views button {
+  background: var(--pay-surface-soft);
+  border-color: transparent;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.payroll-workspace-view .payroll-workspace > :is(.payroll-action-error, .bulk-action-bar) {
+  margin-inline: var(--pay-list-padding);
+  margin-bottom: 0.8rem;
+}
+
+.payroll-workspace-view .payroll-table-wrap {
+  border: 0;
+  border-top: 1px solid var(--pay-line);
+  border-radius: 0;
+  overflow: visible;
+}
+
+.payroll-workspace-view .payslip-table { min-width: 0; }
+
+.payroll-workspace-view .payslip-table :is(th, td) {
+  padding-inline: clamp(0.45rem, 1cqi, 1.35rem);
+}
+
+.payroll-workspace-view .payslip-table th {
+  text-transform: none;
+  font-size: 0.78rem;
+  font-weight: 650;
+}
+
+.payroll-workspace-view .payslip-table .check-col { text-align: center; }
+.payroll-workspace-view .check-col input { accent-color: var(--pay-primary); }
+.payroll-workspace-view .payslip-table .actions-col { width: 1%; text-align: right; }
+.payroll-workspace-view .payslip-table .period-col { color: var(--pay-muted); }
+
+.payroll-workspace-view .payslip-table .amount-col {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.payroll-workspace-view .payslip-table .net-col { font-weight: 750; }
+.payroll-workspace-view .inline-warning { margin-inline-start: auto; white-space: normal; }
+.payroll-workspace-view .payslip-table .empty-state { text-align: center; }
+
+.payroll-workspace-view .payslip-table tbody tr:has(.check-col input:checked) {
+  background: color-mix(in srgb, var(--pay-primary-soft) 70%, var(--pay-surface));
+}
+
+.payroll-workspace-view .employee-link {
+  min-height: 2.1rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow-wrap: anywhere;
+}
+
+.payroll-workspace-view .employee-link span { font-weight: 500; }
+
+.admin-payslips-page.scoped-dashboard.payroll-workspace-view .status-chip {
+  gap: 0.36rem;
+  min-height: 1.55rem;
+  padding-inline: 0.54rem;
+  border-color: transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pay-chip-tint, var(--pay-surface-soft)) 78%, var(--pay-surface));
+  color: var(--pay-chip-text, var(--pay-muted));
+  font-weight: 650;
+}
+
+.payroll-workspace-view .status-open { --pay-chip-text: var(--pay-info); --pay-chip-tint: var(--pay-info-soft); }
+.payroll-workspace-view .status-review { --pay-chip-text: var(--pay-warning); --pay-chip-tint: var(--pay-warning-soft); }
+.payroll-workspace-view :is(.status-approved, .status-paid) { --pay-chip-text: var(--pay-success); --pay-chip-tint: var(--pay-success-soft); }
+
+.payroll-workspace-view .compact-action {
+  min-height: 2.1rem;
+  padding: 0.33rem 0.55rem;
+  background: var(--pay-primary-soft);
+  color: var(--pay-primary);
+  font-size: 0.8rem;
+}
+
+.payroll-workspace-view .payroll-pagination { padding: 0.8rem var(--pay-list-padding); }
+.payroll-workspace-view .payroll-pagination label { min-width: 0; flex-direction: row; align-items: center; }
+.payroll-workspace-view .payroll-pagination select { width: auto; }
+.payroll-workspace-view .payroll-create-section { margin-block: 0; }
+.payroll-workspace-view .payslip-drawer { padding: clamp(1rem, 2vw, 1.75rem); }
+
+.payroll-workspace-view .segmented-control {
+  --pay-segment-inset: 4px;
+  --pay-segment-radius: 8px;
+
+  display: grid;
+  gap: var(--pay-segment-inset);
+  padding: var(--pay-segment-inset);
+  border: 1px solid var(--pay-border);
+  border-radius: calc(var(--pay-segment-radius) + var(--pay-segment-inset) + 1px);
+  background: var(--pay-surface);
+}
+
+.payroll-workspace-view .segmented-control > button {
+  min-width: 0;
+  border-radius: var(--pay-segment-radius);
+}
+
+.payroll-workspace-view .segmented-control > button:disabled {
+  border-color: transparent;
+  background: transparent;
+}
+
+@container payroll-list (max-width: 52rem) {
+  .payroll-workspace-view .payroll-table-wrap { padding: 0.75rem var(--pay-list-padding); background: var(--pay-surface-soft); }
+  .payroll-workspace-view .payslip-table { display: block; font-size: 0.84rem; }
+  .payroll-workspace-view .payslip-table thead { display: block; margin-bottom: 0.55rem; }
+  .payroll-workspace-view .payslip-table thead tr { display: flex; justify-content: flex-end; }
+  .payroll-workspace-view .payslip-table thead th { display: none; }
+
+  .payroll-workspace-view .payslip-table thead .check-col {
+    display: block;
+    width: auto;
+    padding: 0;
+    border: 0;
+  }
+
+  .payroll-workspace-view .payslip-table .select-visible {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    min-height: 2rem;
+    padding-inline: 0.6rem;
+    cursor: pointer;
+  }
+
+  .payroll-workspace-view .select-visible > span { display: inline; }
+
+  .payroll-workspace-view .payslip-table tbody { display: grid; gap: 0.65rem; }
+
+  .payroll-workspace-view .payslip-table tbody tr {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: center;
+    gap: 0.65rem 0.8rem;
+    padding: 0.8rem;
+    border: 1px solid var(--pay-border);
+    border-radius: 10px;
+  }
+
+  .payroll-workspace-view .payslip-table td {
+    display: grid;
+    justify-content: start;
+    min-width: 0;
+    gap: 0.16rem;
+    padding: 0;
+    border: 0;
+    text-align: left;
+  }
+
+  .payroll-workspace-view .payslip-table td::before {
+    content: attr(data-label);
+    color: var(--pay-muted);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .payroll-workspace-view .payslip-table :is(.employee-col, .period-col, .actions-col, .empty-state) { grid-column: 1 / -1; }
+  .payroll-workspace-view .payslip-table tbody .check-col { position: absolute; inset: 0.9rem 0.8rem auto auto; width: auto; }
+  .payroll-workspace-view .payslip-table .employee-col { padding-inline-end: 1.7rem; }
+  .payroll-workspace-view .payslip-table .employee-link { font-size: 0.95rem; }
+  .payroll-workspace-view .payslip-table .amount-col { text-align: left; }
+  .payroll-workspace-view .inline-warning { margin-inline-start: 0; }
+  .payroll-workspace-view .payslip-table .empty-state { place-items: center; }
+
+  .payroll-workspace-view .payslip-table tbody .actions-col {
+    width: auto;
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.35rem;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--pay-line);
+  }
+
+  .payroll-workspace-view .payslip-table .actions-col .icon-action { margin: 0; }
+  .payroll-workspace-view .payslip-table :is(.check-col, .employee-col, .actions-col, .empty-state)::before { content: none; }
+  .payroll-workspace-view .payroll-pagination { flex-flow: row wrap; align-items: center; }
+}
+
+@container payroll-list (max-width: 43rem) {
+  .payroll-workspace-view .payroll-toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .payroll-workspace-view .payroll-toolbar > label:first-child { grid-column: 1 / -1; }
+}
+
+@media (max-width: 1100px) {
+  .payroll-workspace-view .payroll-kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 520px) {
+  .payroll-workspace-view .payroll-hero-actions { justify-content: flex-start; }
+  .payroll-workspace-view .payroll-tabs { gap: 0 0.8rem; }
+}

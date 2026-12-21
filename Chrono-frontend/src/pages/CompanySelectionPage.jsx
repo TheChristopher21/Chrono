@@ -6,10 +6,12 @@ import Navbar from '../components/Navbar.jsx';
 import api from '../utils/api.js';
 import { leaveCompanyScope, openCompanyScope } from '../utils/companyScope.js';
 import '../styles/CompanySelectionPage.css';
+import { isSuperAdminUser } from '../utils/pageAccess.js';
 
 export function CompanyScopeGate({ children }) {
     const { currentUser } = useAuth();
-    return currentUser?.selectedCompanyId ? children : <Navigate to="/admin/firmenauswahl" replace />;
+    return !isSuperAdminUser(currentUser) || currentUser?.selectedCompanyId
+        ? children : <Navigate to="/admin/firmenauswahl" replace />;
 }
 
 export default function CompanySelectionPage() {

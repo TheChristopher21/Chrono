@@ -32,6 +32,7 @@ import { sortEntries } from '../../utils/timeUtils';
 import { getUserDisplayName, getUserSearchText } from '../../utils/userDisplay';
 import { formatEntrySourceIndicator } from '../../utils/correctionActor';
 import { deriveWorkspaceIssueRows } from './adminWorkspaceData';
+import { AdminWorkspaceIcon } from './AdminWorkspaceChrome';
 import CalculationStatusNotice, {
     CALCULATION_STATUS,
     formatCalculatedMinutes,
@@ -317,6 +318,15 @@ const doesProblemMatchType = (problem, problemType) => {
 
 const sortUserCollection = (collection, sortConfig) => {
     const items = Array.isArray(collection) ? [...collection] : [];
+    if (sortConfig?.fixedOrder) {
+        const { fixedOrder } = sortConfig;
+        const positions = new Map(fixedOrder.map((username, index) => [username, index]));
+        return items.sort((a, b) => {
+            const positionA = positions.get(a.username) ?? fixedOrder.length;
+            const positionB = positions.get(b.username) ?? fixedOrder.length;
+            return positionA - positionB || a.username.localeCompare(b.username);
+        });
+    }
     if (!sortConfig?.key) {
         return items;
     }
@@ -397,6 +407,8 @@ const AdminWeekSection = forwardRef(({
                                          onIssueRowsChange,
                                          showSmartOverview = true,
                                          onOpenUserOverview,
+                                         canManage = true,
+                                         isWorkspace = false,
                                      }, ref) => {
     const { notify } = useNotification();
     const { currentUser } = useAuth();
@@ -1153,6 +1165,7 @@ const AdminWeekSection = forwardRef(({
         () => sortUserCollection(processedUserData, sortConfig),
         [processedUserData, sortConfig]
     );
+    const isWeekOrderFixed = Boolean(sortConfig.fixedOrder);
 
     const sortedMonthlyUserData = useMemo(
         () => sortUserCollection(processedMonthlyUserData, monthSortConfig),
@@ -1176,16 +1189,26 @@ const AdminWeekSection = forwardRef(({
 
     const isPrintOverviewDisabled = sortedUserData.length === 0;
 
+    const toggleFixedWeekOrder = () => {
+        setSortConfig(({ key, direction, fixedOrder }) => {
+            const columnSort = { key, direction };
+            if (fixedOrder) return columnSort;
+            // Capture the full list so filtering does not change a user's saved position.
+            const orderedUsers = sortUserCollection(userAnalytics, columnSort);
+            return { ...columnSort, fixedOrder: orderedUsers.map(user => user.username) };
+        });
+    };
+
     const requestSort = (key) => {
         let direction = 'ascending';
-        if (sortConfig.key === key && sortConfig.direction === 'ascending') {
+        if (!isWeekOrderFixed && sortConfig.key === key && sortConfig.direction === 'ascending') {
             direction = 'descending';
         }
         setSortConfig({ key, direction });
     };
 
     const getSortIndicator = (key) => {
-        if (sortConfig.key === key) {
+        if (!isWeekOrderFixed && sortConfig.key === key) {
             return sortConfig.direction === 'ascending' ? ' ▲' : ' ▼';
         }
         return '';
@@ -1238,6 +1261,7 @@ const AdminWeekSection = forwardRef(({
     }, []);
 
     const openWorkdaySwapModal = (userData, originalWorkDate) => {
+        if (!canManage) return;
         const candidates = weekDates
             .map(date => {
                 const dateIso = formatLocalDateYMD(date);
@@ -1267,6 +1291,7 @@ const AdminWeekSection = forwardRef(({
     };
 
     const handleCreateWorkdaySwap = async () => {
+        if (!canManage) return;
         if (!workdaySwapModal?.replacementWorkDate) return;
         setWorkdaySwapSaving(true);
         try {
@@ -1290,6 +1315,7 @@ const AdminWeekSection = forwardRef(({
     };
 
     const handleDeleteWorkdaySwap = async (swap) => {
+        if (!canManage) return;
         if (!window.confirm(t('adminDashboard.workdaySwap.deleteConfirm', 'Diesen Arbeitstagtausch wirklich entfernen?'))) return;
         try {
             await api.delete(`/api/admin/timetracking/workday-swaps/${swap.id}`);
@@ -1657,6 +1683,7 @@ const AdminWeekSection = forwardRef(({
     };
 
     const handleDeleteSickLeave = async () => {
+        if (!canManage) return;
         if (!sickLeaveToDelete || !currentUser?.username) {
             notify(t('errors.genericError', 'Ein Fehler ist aufgetreten.'), 'error');
             return;
@@ -1681,6 +1708,7 @@ const AdminWeekSection = forwardRef(({
     };
 
     const handleHolidayOptionChange = async (username, dateIso, newOptionValue) => {
+        if (!canManage) return;
         try {
             const response = await api.post('/api/admin/user-holiday-options', null, {
                 params: { username, date: dateIso, option: newOptionValue }
@@ -2052,6 +2080,18 @@ const AdminWeekSection = forwardRef(({
                                 : t('adminDashboard.issueFilters.onlyIssues', 'Nur Problemfälle')}
                             {issueSummary.totalWithIssue > 0 && ` (${issueSummary.totalWithIssue})`}
                         </button>
+                        {isWorkspace && activeTab === 'week' && trackableUsers.length > 0 && (
+                            <button
+                                type="button"
+                                className="aw-button week-order-toggle"
+                                aria-pressed={isWeekOrderFixed}
+                                title={t('adminWorkspace.fixWeekOrderHint', 'Behält die aktuelle Benutzerreihenfolge beim Wochenwechsel bei.')}
+                                onClick={toggleFixedWeekOrder}
+                            >
+                                {isWeekOrderFixed && <AdminWorkspaceIcon name="check" />}
+                                {t('adminWorkspace.fixWeekOrder', 'Reihenfolge fixieren')}
+                            </button>
+                        )}
                     </div>
                     {showOnlyIssues && (
                         <div
@@ -2244,7 +2284,7 @@ const AdminWeekSection = forwardRef(({
                                                                                 {!userData.userConfig.isHourly && <span className={`daily-diff ml-1 ${Number.isFinite(diffMinsToday) && diffMinsToday < 0 ? 'text-red-600' : 'text-green-600'}`}>({t('diffTimeShort', 'Diff')}: {formatCalculatedMinutes(diffMinsToday, backendWeekStatus, minutesToHHMM)})</span>}
                                                                                 {dailySummary.needsCorrection && <span className="auto-completed-tag ml-1 text-red-600 font-bold" title={t('adminDashboard.needsCorrectionTooltip', 'Automatisch beendet und unkorrigiert')}>KORR?</span>}
                                                                             </div>
-                                                                            <button className="edit-day-button text-xs py-0.5 px-1 bg-gray-200 hover:bg-gray-300 rounded" onClick={() => openEditModal(userData.username, d, dailySummary)}>
+                                                                            <button disabled={!canManage} className="edit-day-button text-xs py-0.5 px-1 bg-gray-200 hover:bg-gray-300 rounded" onClick={() => openEditModal(userData.username, d, dailySummary)}>
                                                                                 {t("adminDashboard.editButton", "Bearb.")}
                                                                             </button>
                                                                         </div>
@@ -2283,6 +2323,7 @@ const AdminWeekSection = forwardRef(({
                                                                                     <label htmlFor={`holiday-opt-${isoDate}-${userData.username}`} className="text-xs block mb-0.5">{t('adminDashboard.holidayOptionLabel', 'Option:')}</label>
                                                                                     <select
                                                                                         id={`holiday-opt-${isoDate}-${userData.username}`}
+                                                                                        disabled={!canManage}
                                                                                         value={currentHolidayHandling}
                                                                                         onChange={(e) => handleHolidayOptionChange(userData.username, isoDate, e.target.value)}
                                                                                         className={`text-xs p-1 border rounded ${isFocused && focusedProblem.type === 'holiday_pending_decision' ? 'highlight-select' : ''}`}
@@ -2352,25 +2393,38 @@ const AdminWeekSection = forwardRef(({
                                                                     if (effectiveDate && d < effectiveDate) {
                                                                         showNewEntryButton = false;
                                                                     }
+                                                                    const showWorkdaySwapButton = !workdaySwapForDay
+                                                                        && expectedMinsToday > 0
+                                                                        && !userData.userConfig.isHourly
+                                                                        && !userData.userConfig.isPercentage;
                                                                     dayCardContent = (
                                                                         <>
                                                                             <p className="no-entries text-xs italic">{t('adminDashboard.noEntries')}</p>
-                                                                            {showNewEntryButton && (
-                                                                                <button className="edit-day-button new-entry text-xs py-0.5 px-1 mt-1 bg-blue-500 hover:bg-blue-600 text-white rounded" onClick={() => openNewEntryModal(userData.username, d)}>
-                                                                                    {t('adminDashboard.newEntryButton', 'Neuer Eintrag')}
-                                                                                </button>
-                                                                            )}
-                                                                            {!workdaySwapForDay
-                                                                                && expectedMinsToday > 0
-                                                                                && !userData.userConfig.isHourly
-                                                                                && !userData.userConfig.isPercentage && (
-                                                                                <button
-                                                                                    type="button"
-                                                                                    className="edit-day-button workday-swap-button text-xs py-0.5 px-1 mt-1"
-                                                                                    onClick={() => openWorkdaySwapModal(userData, isoDate)}
-                                                                                >
-                                                                                    {t('adminDashboard.workdaySwap.action', 'Arbeitstag tauschen')}
-                                                                                </button>
+                                                                            {(showNewEntryButton || showWorkdaySwapButton) && (
+                                                                                <div className="aw-day-actions">
+                                                                                    {showNewEntryButton && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            className={isWorkspace ? 'aw-button aw-day-action-entry' : 'edit-day-button new-entry text-xs py-0.5 px-1 mt-1 bg-blue-500 hover:bg-blue-600 text-white rounded'}
+                                                                                            disabled={!canManage}
+                                                                                            onClick={() => openNewEntryModal(userData.username, d)}
+                                                                                        >
+                                                                                            {isWorkspace && <AdminWorkspaceIcon name="plus" />}
+                                                                                            <span>{t('adminDashboard.newEntryButton', 'Neuer Eintrag')}</span>
+                                                                                        </button>
+                                                                                    )}
+                                                                                    {showWorkdaySwapButton && (
+                                                                                        <button
+                                                                                            type="button"
+                                                                                            className={isWorkspace ? 'aw-button aw-day-action-swap' : 'edit-day-button workday-swap-button text-xs py-0.5 px-1 mt-1'}
+                                                                                            disabled={!canManage}
+                                                                                            onClick={() => openWorkdaySwapModal(userData, isoDate)}
+                                                                                        >
+                                                                                            {isWorkspace && <AdminWorkspaceIcon name="swap" />}
+                                                                                            <span>{t('adminDashboard.workdaySwap.action', 'Arbeitstag tauschen')}</span>
+                                                                                        </button>
+                                                                                    )}
+                                                                                </div>
                                                                             )}
                                                                         </>
                                                                     );
@@ -2401,7 +2455,7 @@ const AdminWeekSection = forwardRef(({
                                                                                     </span>
                                                                                     {workdaySwapForDay.note && <span>{workdaySwapForDay.note}</span>}
                                                                                     {isWorkdaySwapOrigin && (
-                                                                                        <button type="button" onClick={() => handleDeleteWorkdaySwap(workdaySwapForDay)}>
+                                                                                        <button type="button" disabled={!canManage} onClick={() => handleDeleteWorkdaySwap(workdaySwapForDay)}>
                                                                                             {t('adminDashboard.workdaySwap.remove', 'Tausch entfernen')}
                                                                                         </button>
                                                                                     )}
@@ -2527,7 +2581,7 @@ const AdminWeekSection = forwardRef(({
                             <button
                                 type="button"
                                 className="button-primary"
-                                disabled={workdaySwapSaving}
+                                disabled={!canManage || workdaySwapSaving}
                                 onClick={handleCreateWorkdaySwap}
                             >
                                 {workdaySwapSaving
@@ -2559,7 +2613,7 @@ const AdminWeekSection = forwardRef(({
                             {t('adminDashboard.deleteSickLeaveIrreversible', ' wirklich löschen? Das Tagessoll und der Saldo werden neu berechnet.')}
                         </p>
                         <div className="modal-buttons flex justify-end gap-3">
-                            <button onClick={handleDeleteSickLeave} className="button-danger bg-red-500 hover:bg-red-600 text-white">
+                            <button disabled={!canManage} onClick={handleDeleteSickLeave} className="button-danger bg-red-500 hover:bg-red-600 text-white">
                                 {t('delete', 'Ja, löschen')}
                             </button>
                             <button onClick={() => setShowDeleteSickLeaveModal(false)} className="button-cancel bg-gray-300 hover:bg-gray-400">
@@ -2665,6 +2719,8 @@ AdminWeekSection.propTypes = {
     onIssueRowsChange: PropTypes.func,
     showSmartOverview: PropTypes.bool,
     onOpenUserOverview: PropTypes.func,
+    canManage: PropTypes.bool,
+    isWorkspace: PropTypes.bool,
 };
 
 AdminWeekSection.displayName = 'AdminWeekSection';

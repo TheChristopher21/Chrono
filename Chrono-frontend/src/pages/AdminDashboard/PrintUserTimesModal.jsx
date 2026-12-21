@@ -2,6 +2,7 @@ import React from 'react';
 import ModalOverlay from '../../components/ModalOverlay';
 import PropTypes from "prop-types";
 import { getUserDisplayName } from '../../utils/userDisplay';
+import useDialogFocus from '../../hooks/useDialogFocus';
 
 const PrintUserTimesModal = ({
                                  printUserModalVisible,
@@ -14,8 +15,13 @@ const PrintUserTimesModal = ({
                                  setPrintUserEndDate,
                                  handlePrintUserTimesPeriodSubmit,
                                  setPrintUserModalVisible,
+                                 printing = false,
                                  t
                              }) => {
+    const fieldId = React.useId();
+    const dialogRef = React.useRef(null);
+    useDialogFocus(dialogRef, printUserModalVisible);
+    const close = () => { if (!printing) setPrintUserModalVisible(false); };
     const sortedUsers = React.useMemo(() => {
         return [...availableUsers].sort((a, b) => {
             const aName = getUserDisplayName(a).toLowerCase();
@@ -32,16 +38,18 @@ const PrintUserTimesModal = ({
 
     return (
         <div className="admin-dashboard scoped-dashboard">
-            <ModalOverlay visible={printUserModalVisible}>
-                <div className="modal-content">
-                    <h3>{t('adminDashboard.printUserTimesTitle', 'Zeiten drucken für')}</h3>
+            <ModalOverlay visible={printUserModalVisible} onClose={close}>
+                <div ref={dialogRef} className="modal-content" role="dialog" aria-modal="true"
+                    aria-labelledby={`${fieldId}-title`} tabIndex={-1}>
+                    <h3 id={`${fieldId}-title`}>{t('adminDashboard.printUserTimesTitle', 'Zeiten drucken für')}</h3>
                     <div className="form-group">
-                        <label htmlFor="print-user-select">
+                        <label htmlFor={`${fieldId}-person`}>
                             {t('adminDashboard.selectUserLabel', 'Benutzer auswählen')}:
                         </label>
                         <select
-                            id="print-user-select"
+                            id={`${fieldId}-person`}
                             value={printUser || ''}
+                            disabled={printing}
                             onChange={(e) => setPrintUser(e.target.value)}
                         >
                             <option value="" disabled>
@@ -61,26 +69,30 @@ const PrintUserTimesModal = ({
                         </select>
                     </div>
                     <div className="form-group">
-                        <label>{t('adminDashboard.startDate', 'Startdatum')}:</label>
+                        <label htmlFor={`${fieldId}-start`}>{t('adminDashboard.startDate', 'Startdatum')}:</label>
                         <input
+                            id={`${fieldId}-start`}
                             type="date"
+                            disabled={printing}
                             value={printUserStartDate}
                             onChange={(e) => setPrintUserStartDate(e.target.value)}
                         />
                     </div>
                     <div className="form-group">
-                        <label>{t('adminDashboard.endDate', 'Enddatum')}:</label>
+                        <label htmlFor={`${fieldId}-end`}>{t('adminDashboard.endDate', 'Enddatum')}:</label>
                         <input
+                            id={`${fieldId}-end`}
                             type="date"
+                            disabled={printing}
                             value={printUserEndDate}
                             onChange={(e) => setPrintUserEndDate(e.target.value)}
                         />
                     </div>
                     <div className="modal-buttons">
-                        <button onClick={handlePrintUserTimesPeriodSubmit} disabled={!printUser}>
-                            {t('adminDashboard.button.print', 'Drucken')}
+                        <button onClick={handlePrintUserTimesPeriodSubmit} disabled={printing || !printUser || !printUserStartDate || !printUserEndDate || printUserStartDate > printUserEndDate}>
+                            {printing ? t('loading', 'Wird geladen …') : t('adminDashboard.button.print', 'Drucken')}
                         </button>
-                        <button onClick={() => setPrintUserModalVisible(false)}>
+                        <button disabled={printing} onClick={close}>
                             {t('cancel', 'Abbrechen')}
                         </button>
                     </div>
@@ -92,6 +104,7 @@ const PrintUserTimesModal = ({
 
 PrintUserTimesModal.propTypes = {
     printUserModalVisible: PropTypes.bool.isRequired,
+    printing: PropTypes.bool,
     printUser: PropTypes.string,
     availableUsers: PropTypes.arrayOf(PropTypes.shape({
         username: PropTypes.string.isRequired,

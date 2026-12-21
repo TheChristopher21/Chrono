@@ -134,6 +134,43 @@
 .admin-dashboard.scoped-dashboard.admin-workspace .aw-nav-search > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .admin-dashboard.scoped-dashboard.admin-workspace .aw-nav-search input { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--aw-border); border-radius: 7px; background: var(--aw-card); color: var(--aw-text); font: inherit; font-size: 12px; }
 .admin-dashboard.scoped-dashboard.admin-workspace .aw-shortcuts { padding-top: 32px; }
+.admin-workspace .aw-shortcut-heading { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin: 0 5px 8px 11px; }
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-shortcut-heading .aw-sidebar-label { margin: 0; }
+.admin-workspace .aw-shortcut-toggle,
+.admin-workspace .aw-shortcut-actions button {
+    min-height: 1.75rem;
+    padding: 0.15rem 0.35rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--aw-primary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+.admin-workspace .aw-shortcut-toggle:hover,
+.admin-workspace .aw-shortcut-actions button:not([aria-disabled="true"]):hover { background: var(--aw-primary-soft); }
+.admin-workspace .aw-shortcut-actions button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.admin-workspace .aw-shortcut-hint { margin: 0 6px 8px 11px; color: var(--aw-muted); font-size: 11px; line-height: 1.4; }
+.admin-dashboard.scoped-dashboard.admin-workspace .is-editing-shortcuts .aw-shortcuts nav { flex-direction: column; flex-wrap: nowrap; border-radius: 8px; }
+.admin-workspace .is-editing-shortcuts .aw-shortcuts nav:empty { min-height: 2.5rem; border: 1px dashed var(--aw-border); }
+.admin-workspace .aw-shortcut-entry {
+    display: grid;
+    grid-template-columns: 1.75rem minmax(0, 1fr);
+    align-items: center;
+    width: 100%;
+    border: 1px solid var(--aw-line);
+    border-radius: 8px;
+    background: var(--aw-soft);
+}
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-shortcut-entry .aw-nav-item { min-width: 0; width: 100%; overflow-wrap: anywhere; }
+.admin-workspace .aw-shortcut-grip { display: grid; align-self: stretch; place-items: center; color: var(--aw-muted); cursor: grab; touch-action: none; user-select: none; }
+.admin-workspace .aw-shortcut-entry.is-dragging { opacity: 0.6; }
+.admin-workspace .aw-shortcut-entry.is-dragging .aw-shortcut-grip { cursor: grabbing; }
+.admin-workspace .aw-shortcuts .is-drop-target { outline: 2px solid var(--aw-primary); outline-offset: 1px; }
+.admin-workspace .aw-shortcut-actions { grid-column: 2; justify-self: end; display: flex; gap: 2px; padding: 0 3px 3px 0; }
+.admin-workspace .aw-shortcut-actions button { min-width: 1.75rem; font-size: 14px; }
+.admin-workspace .aw-shortcut-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .admin-dashboard.scoped-dashboard.admin-workspace .aw-sidebar-bottom { display: flex; flex-direction: column; gap: 5px; margin-top: auto; padding-top: 48px; }
 .admin-dashboard.scoped-dashboard.admin-workspace .aw-sidebar-bottom .aw-nav-item { gap: 9px; font-size: 12px; }
 .admin-dashboard.scoped-dashboard.admin-workspace .aw-sidebar-bottom kbd { display: none; }
@@ -391,6 +428,64 @@
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels :is(.timeframe-tab.active, .issue-type-pill.active) { border-color: color-mix(in srgb, var(--aw-primary) 40%, var(--aw-border)); background: var(--aw-primary-soft); color: var(--aw-primary); }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .week-section .section-header-top-row .print-times-button { min-height: 36px; padding: 8px 12px; background: #5446df; color: #ffffff; font-size: 13px; font-weight: 500; }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .week-section .section-header-top-row .print-times-button:hover:not(:disabled) { background: #4436cc; color: #ffffff; transform: none; }
+
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-button.week-order-toggle {
+    gap: 6px;
+    min-height: 34px;
+    padding: 6px 10px;
+    font-size: 12px;
+}
+
+.admin-dashboard.scoped-dashboard.admin-workspace .week-order-toggle[aria-pressed="true"] {
+    border-color: var(--aw-primary);
+    background: var(--aw-primary-soft);
+    color: var(--aw-primary);
+}
+
+.admin-dashboard.scoped-dashboard.admin-workspace .week-order-toggle .aw-icon {
+    width: 14px;
+    height: 14px;
+}
+
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-day-actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-day-actions > .aw-button {
+    justify-content: flex-start;
+    min-height: 36px;
+    padding: 7px 9px;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: start;
+}
+
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-day-actions > .aw-button span {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-day-actions .aw-icon {
+    width: 16px;
+    height: 16px;
+}
+
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-day-actions > .aw-day-action-entry {
+    border-color: color-mix(in srgb, var(--aw-primary) 30%, var(--aw-border));
+    background: var(--aw-primary-soft);
+    color: var(--aw-primary);
+    font-weight: 600;
+}
+
+.admin-dashboard.scoped-dashboard.admin-workspace .aw-day-actions > .aw-day-action-entry:hover:not(:disabled) {
+    border-color: var(--aw-primary);
+    background: color-mix(in srgb, var(--aw-primary) 12%, var(--aw-primary-soft));
+}
+
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .button-confirm-small { min-height: 32px; background: #167869; color: #ffffff; }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .button-confirm-small:hover { background: #105f53; color: #ffffff; transform: none; }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels :is(.button-deny-small, .button-delete-small) { min-height: 32px; background: #b73841; color: #ffffff; }
@@ -401,6 +496,60 @@
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .accessible-pages-panel__card strong { font-size: 14px; font-weight: 600; }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .accessible-pages-panel__card p { font-size: 12px; }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .accessible-pages-panel__icon { background: var(--aw-primary-soft); color: var(--aw-primary); font-size: 11px; }
+.admin-workspace .accessible-pages-panel__actions { flex-wrap: wrap; }
+.admin-workspace .accessible-pages-panel__sort-toggle {
+    min-height: 2.25rem;
+    padding: 0.4rem 0.7rem;
+    border: 1px solid var(--aw-border);
+    border-radius: 8px;
+    background: var(--aw-card);
+    color: var(--aw-primary);
+    font: inherit;
+    font-size: 0.82rem;
+    cursor: pointer;
+}
+.admin-workspace .accessible-pages-panel__order-hint { margin: 0 0 0.75rem; color: var(--aw-muted); font-size: 0.82rem; }
+.admin-workspace .accessible-pages-panel__grid--sortable { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
+.admin-workspace .accessible-pages-panel__order-item { display: flex; flex-direction: column; min-width: 0; border-radius: 9px; }
+.admin-workspace .accessible-pages-panel__order-item > .accessible-pages-panel__card { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.admin-workspace .accessible-pages-panel__order-item.is-dragging { opacity: 0.55; }
+.admin-workspace .accessible-pages-panel__order-item.is-drop-target { outline: 2px solid var(--aw-primary); outline-offset: 2px; }
+.admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .accessible-pages-panel__grid.is-sorting .accessible-pages-panel__card { border-radius: 9px 9px 0 0; }
+.admin-workspace .accessible-pages-panel__order-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25rem 0.4rem;
+    border: 1px solid var(--aw-border);
+    border-top: 0;
+    border-radius: 0 0 9px 9px;
+    background: var(--aw-soft);
+}
+.admin-workspace .accessible-pages-panel__order-grip {
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    margin-inline-end: auto;
+    color: var(--aw-muted);
+    font-size: 1.15rem;
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+.admin-workspace .is-dragging .accessible-pages-panel__order-grip { cursor: grabbing; }
+.admin-workspace .accessible-pages-panel__order-controls button {
+    width: 2rem;
+    min-height: 2rem;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--aw-text);
+    cursor: pointer;
+}
+.admin-workspace .accessible-pages-panel__order-controls button[aria-disabled="true"] { opacity: 0.45; cursor: default; }
+.admin-workspace .accessible-pages-panel__order-controls button[aria-disabled="false"]:hover,
+.admin-workspace .accessible-pages-panel__sort-toggle:hover { background: var(--aw-primary-soft); color: var(--aw-primary); }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .admin-calendar-card { padding: 22px; }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .vacation-calendar-admin { max-width: none; }
 .admin-dashboard.scoped-dashboard.admin-workspace .admin-dashboard-panels .vacation-calendar-admin .react-calendar { background: var(--aw-card); color: var(--aw-text); border-color: var(--aw-border); border-radius: 9px; }

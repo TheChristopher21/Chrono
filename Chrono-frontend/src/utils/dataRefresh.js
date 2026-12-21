@@ -68,7 +68,7 @@ const MUTATION_SCOPE_RULES = [
     },
     {
         test: /^\/api\/correction(?:\/|$)/,
-        scopes: [REFRESH_SCOPES.REQUESTS, REFRESH_SCOPES.TIME],
+        scopes: [REFRESH_SCOPES.REQUESTS, REFRESH_SCOPES.TIME, REFRESH_SCOPES.PAYROLL],
     },
     {
         test: /^\/api\/(?:vacation|sick-leave)(?:\/|$)/,
@@ -112,7 +112,7 @@ const MUTATION_SCOPE_RULES = [
         scopes: [REFRESH_SCOPES.TASKS, REFRESH_SCOPES.TIME],
     },
     {
-        test: /^\/api\/payslips(?:\/|$)/,
+        test: /^\/api\/(?:payslips|payroll\/time-corrections)(?:\/|$)/,
         scopes: [REFRESH_SCOPES.PAYROLL],
     },
     {

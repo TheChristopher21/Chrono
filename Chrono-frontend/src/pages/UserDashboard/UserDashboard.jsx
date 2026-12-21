@@ -8,6 +8,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useNotification } from '../../context/NotificationContext';
 import { useTranslation } from '../../context/LanguageContext';
 import api from '../../utils/api';
+import { submitDayCorrection } from '../../utils/correctionRequests';
 import { useRefreshOnMutation } from '../../hooks/useRefreshOnMutation';
 import { parseISO } from 'date-fns';
 
@@ -435,26 +436,13 @@ function UserDashboard() {
             notify(t('hourlyDashboard.userNotFound'), 'error');
             return;
         }
-        const correctionPromises = entries.map(entry => {
-            const params = new URLSearchParams({
-                username: userProfile.username,
-                reason,
-                requestDate: correctionDate,
-                desiredTimestamp: `${correctionDate}T${entry.time}:00`,
-                desiredPunchType: entry.type,
-            });
-            if (entry.targetEntryId !== undefined && entry.targetEntryId !== null) {
-                params.append('targetEntryId', entry.targetEntryId);
-            }
-            return api.post(`/api/correction/create?${params.toString()}`, null);
-        });
         try {
-            await Promise.all(correctionPromises);
+            await submitDayCorrection(userProfile.username, correctionDate, reason, entries);
             notify(t('userDashboard.correctionSuccess'), 'success');
             setShowCorrectionModal(false);
         } catch (error) {
             console.error('Fehler beim Absenden der Korrekturanträge:', error);
-            const errorMsg = error.response?.data?.message || 'Ein oder mehrere Anträge konnten nicht gesendet werden.';
+            const errorMsg = error.response?.data?.message || t('hoursTrace.submitFailed', 'Der Tagesantrag konnte nicht gesendet werden.');
             notify(errorMsg, 'error');
         }
     };

@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
-    deriveWorkspaceIssueRows, groupWorkspaceCorrections, workspaceAbsences, workspaceBalances, workspaceDate,
+    deriveWorkspaceIssueRows, groupWorkspaceCorrections, workspaceAbsences, workspaceBalances, workspaceDate, workspaceDepartment,
 } from '../adminWorkspaceData';
 
 describe('workspace projections of real dashboard data', () => {
+    it('reads the actual UserDTO department and accepts older team data without inventing an assignment', () => {
+        expect(workspaceDepartment({ department: ' Atelier ' })).toBe('Atelier');
+        expect(workspaceDepartment({ department: ' Beratung ', departmentName: 'Legacy' })).toBe('Beratung');
+        expect(workspaceDepartment({ departmentName: ' Legacy ' })).toBe('Legacy');
+        expect(workspaceDepartment({ department: '  ', departmentName: ' Legacy ' })).toBe('Legacy');
+        for (const value of [undefined, {}, { department: null }, { department: 7, departmentName: false }]) {
+            expect(workspaceDepartment(value)).toBe('');
+        }
+    });
     it('preserves real issue dates and does not infer an issue from a negative balance', () => {
         const rows = deriveWorkspaceIssueRows([
             { username: 'healthy', cumulativeBalanceMinutes: -5000, problemIndicators: {} },

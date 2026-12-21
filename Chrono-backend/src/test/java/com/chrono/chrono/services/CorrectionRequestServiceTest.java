@@ -1,10 +1,12 @@
 package com.chrono.chrono.services;
 
 import com.chrono.chrono.dto.CorrectionRequest;
+import com.chrono.chrono.dto.CorrectionImpactDTO.Snapshot;
 import com.chrono.chrono.entities.TimeTrackingEntry;
 import com.chrono.chrono.entities.User;
 import com.chrono.chrono.repositories.CorrectionRequestRepository;
 import com.chrono.chrono.repositories.TimeTrackingEntryRepository;
+import com.chrono.chrono.repositories.TimeCorrectionTraceRepository;
 import com.chrono.chrono.repositories.UserRepository;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.Test;
@@ -36,6 +38,8 @@ class CorrectionRequestServiceTest {
     @Mock private TimeTrackingService timeTrackingService;
     @Mock private AccessControlService accessControlService;
     @Mock private EntityManager entityManager;
+    @Mock private TimeCorrectionTraceRepository traceRepository;
+    @Mock private CorrectionImpactCalculator impactCalculator;
 
     @InjectMocks private CorrectionRequestService service;
 
@@ -46,6 +50,7 @@ class CorrectionRequestServiceTest {
         TimeTrackingEntry old = new TimeTrackingEntry(employee, day.atTime(17, 0), TimeTrackingEntry.PunchType.ENDE, TimeTrackingEntry.PunchSource.MANUAL_PUNCH);
         old.setId(51L);
         when(userRepo.findByUsername("employee")).thenReturn(Optional.of(employee));
+        when(userRepo.findByIdForUpdate(10L)).thenReturn(Optional.of(employee));
         when(timeTrackingEntryRepo.findById(51L)).thenReturn(Optional.of(old));
         when(timeTrackingEntryRepo.findByUserAndEntryTimestampBetweenOrderByEntryTimestampAsc(employee, day.atStartOfDay(), day.plusDays(1).atStartOfDay())).thenReturn(List.of(old));
         when(correctionRepo.save(any(CorrectionRequest.class))).thenAnswer(call -> call.getArgument(0));
@@ -64,6 +69,7 @@ class CorrectionRequestServiceTest {
         LocalDate day = LocalDate.of(2026, 10, 6);
         TimeTrackingEntry old = new TimeTrackingEntry(employee, day.atTime(8, 0), TimeTrackingEntry.PunchType.START, TimeTrackingEntry.PunchSource.MANUAL_PUNCH);
         when(userRepo.findByUsername("employee")).thenReturn(Optional.of(employee));
+        when(userRepo.findByIdForUpdate(10L)).thenReturn(Optional.of(employee));
         when(timeTrackingEntryRepo.findByUserAndEntryTimestampBetweenOrderByEntryTimestampAsc(employee, day.atStartOfDay(), day.plusDays(1).atStartOfDay())).thenReturn(List.of(old));
         when(correctionRepo.save(any(CorrectionRequest.class))).thenAnswer(call -> call.getArgument(0));
         CorrectionRequest request = service.createCorrectionRequest("employee", null, day.atTime(17, 0), "ENDE", "Ende vergessen", day);
@@ -89,6 +95,7 @@ class CorrectionRequestServiceTest {
         User employee = employee(10L, "employee");
         LocalDate day = LocalDate.of(2026, 10, 6);
         when(userRepo.findByUsername("employee")).thenReturn(Optional.of(employee));
+        when(userRepo.findByIdForUpdate(10L)).thenReturn(Optional.of(employee));
         assertThrows(IllegalArgumentException.class, () -> service.createCorrectionRequest("employee", 9L, day.atTime(18, 0), "ENDE", "Korrektur", day));
         TimeTrackingEntry foreign = new TimeTrackingEntry(employee(20L, "other"), day.atTime(17, 0), TimeTrackingEntry.PunchType.ENDE, TimeTrackingEntry.PunchSource.MANUAL_PUNCH);
         when(timeTrackingEntryRepo.findById(9L)).thenReturn(Optional.of(foreign));
@@ -139,6 +146,9 @@ class CorrectionRequestServiceTest {
                 .thenReturn(List.of());
         when(correctionRepo.save(any(CorrectionRequest.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        when(timeTrackingEntryRepo.save(any(TimeTrackingEntry.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(impactCalculator.compare(any(), any(), any(), any())).thenReturn(new CorrectionImpactCalculator.Comparison(
+                new Snapshot(List.of(), 0, 0, 480), new Snapshot(List.of(), null, null, 480), "PROPOSED_STAMPS_INVALID"));
 
         service.approveRequest(42L, "Passt", "anna.berger");
 

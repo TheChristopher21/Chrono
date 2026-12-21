@@ -39,8 +39,10 @@ const ADMIN_TAB_LABELS = {
     modules: 'Module',
 };
 const WORKSPACE_ADMIN_TAB_LABELS = { ...ADMIN_TAB_LABELS, employees: 'Mitarbeitende' };
-const getAdminTabLabels = (pageKey) => pageKey === 'adminDashboardWorkspace'
-    ? WORKSPACE_ADMIN_TAB_LABELS : ADMIN_TAB_LABELS;
+const getAdminTabLabels = (pageKey, t) => Object.fromEntries(Object.entries(pageKey === 'adminDashboardWorkspace'
+    ? WORKSPACE_ADMIN_TAB_LABELS : ADMIN_TAB_LABELS).map(([key, fallback]) => [key, typeof t === 'function'
+        ? t(key === 'employees' ? 'adminWorkspace.employees' : `adminDashboard.tabs.${key === 'time' ? 'timeReview' : key}`, fallback)
+        : fallback]));
 
 const SERVER_TAB_ID_PATTERN = /[^A-Za-z0-9._:-]/g;
 const WORKSPACE_PATH_ALIASES = {
@@ -135,7 +137,7 @@ export const resolveWorkspaceRoute = (urlLike, user, t) => {
         instanceKey = `${page.key}:${tabKey}`;
         title = tabKey === 'overview'
             ? translatedPage.label
-            : `${translatedPage.label} · ${getAdminTabLabels(page.key)[tabKey] ?? tabKey}`;
+            : `${translatedPage.label} · ${getAdminTabLabels(page.key, t)[tabKey] ?? tabKey}`;
     }
 
     if (page.key === 'pms') {
@@ -180,7 +182,7 @@ export const getWorkspaceLaunchItems = (user, t, scope) => {
         });
 
     if (baseItems.some((item) => item.pageKey === 'adminDashboard')) {
-        Object.entries(ADMIN_TAB_LABELS)
+        Object.entries(getAdminTabLabels('adminDashboard', t))
             .filter(([key]) => key !== 'overview')
             .forEach(([key, label]) => baseItems.push({
                 key: `adminDashboard:${key}`,

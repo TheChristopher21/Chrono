@@ -1,4 +1,4 @@
-import React, { forwardRef, useImperativeHandle, useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import React, { forwardRef, useImperativeHandle, useState, useEffect, useCallback, useRef, useMemo, useId } from 'react';
 import ModalOverlay from './ModalOverlay';
 import PropTypes from 'prop-types';
 import Calendar from 'react-calendar';
@@ -10,6 +10,7 @@ import { useNotification } from '../context/NotificationContext';
 import { useTranslation } from '../context/LanguageContext';
 import { formatLocalDate } from '../utils/dateUtils.js';
 import { getUserDisplayName } from '../utils/userDisplay';
+import useDialogFocus from '../hooks/useDialogFocus';
 
 
 
@@ -35,7 +36,7 @@ function parseDateString(dateString) {
 
 const MAX_VISIBLE_DAY_MARKERS = 5;
 
-const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations, companyUsers: initialCompanyUsers, focusUsername = null, visibleUsernames = null }, ref) => {
+const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations, companyUsers: initialCompanyUsers, focusUsername = null, visibleUsernames = null, canManage = true }, ref) => {
     const { t } = useTranslation();
     const { currentUser } = useAuth();
     const { notify } = useNotification();
@@ -95,6 +96,18 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     const [currentCantonForHolidays, setCurrentCantonForHolidays] = useState(null);
     const [currentCompanyIdForHolidays, setCurrentCompanyIdForHolidays] = useState(null);
     const [selectedDayDetails, setSelectedDayDetails] = useState(null);
+    const dialogId = useId();
+    const dayDialogRef = useRef(null);
+    const vacationDialogRef = useRef(null);
+    const sickDialogRef = useRef(null);
+    const deleteDialogRef = useRef(null);
+    const deleteDialogOpenerRef = useRef(null);
+    const activeDialog = absenceToDelete ? 'delete' : showSickLeaveModal ? 'sick'
+        : showVacationModal ? 'vacation' : selectedDayDetails ? 'day' : null;
+    useDialogFocus(dayDialogRef, Boolean(selectedDayDetails), activeDialog === 'day');
+    useDialogFocus(vacationDialogRef, showVacationModal, activeDialog === 'vacation');
+    useDialogFocus(sickDialogRef, showSickLeaveModal, activeDialog === 'sick');
+    useDialogFocus(deleteDialogRef, Boolean(absenceToDelete), activeDialog === 'delete', deleteDialogOpenerRef);
     // const [selectedUserForSickLeaveDetails, setSelectedUserForSickLeaveDetails] = useState(null); // Entfernt, da currentCantonForHolidays ausreicht
 
     const selectedUserDetailsForVacation = users.find(u => u.username === newVacationUser);
@@ -457,6 +470,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     }
 
     const handleSubmitVacation = async (event) => {
+        if (!canManage) { event.preventDefault(); return; }
         event.preventDefault();
         if (editingVacation) {
             await handleUpdateVacation();
@@ -555,6 +569,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     }
 
     const handleSubmitSickLeave = async (event) => {
+        if (!canManage) { event.preventDefault(); return; }
         event.preventDefault();
         if (savingSickLeaveRef.current) return;
         savingSickLeaveRef.current = true;
@@ -572,6 +587,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     };
 
     const openVacationEditModal = (vacation) => {
+        if (!canManage) return;
         if (!vacation) return;
         resetVacationForm();
         setVacationCalendarMonth(startOfMonth(parseDateString(vacation.startDate) || activeStartDate));
@@ -595,6 +611,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     };
 
     const openSickLeaveEditModal = (sickLeave) => {
+        if (!canManage) return;
         if (!sickLeave) return;
         setEditingSickLeave(sickLeave);
         setSickLeaveUser(sickLeave.username || '');
@@ -653,10 +670,12 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     };
 
     const openDeleteAbsenceConfirmation = (type, item) => {
+        if (!canManage) return;
         if (!item?.id) {
             pushNotification(translate('adminCalendar.deleteMissingEntry', 'Kein Eintrag zum Loeschen gefunden.'), 'error');
             return;
         }
+        deleteDialogOpenerRef.current = document.activeElement;
         setAbsenceToDelete({
             type: type === 'sick' ? 'sick' : 'vacation',
             item,
@@ -676,6 +695,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     };
 
     const handleDeleteAbsence = async () => {
+        if (!canManage) return;
         if (!absenceToDelete?.item?.id) {
             pushNotification(translate('adminCalendar.deleteMissingEntry', 'Kein Eintrag zum Loeschen gefunden.'), 'error');
             return;
@@ -853,7 +873,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
                                     title={entry.title}
                                     onClick={(event) => { event.stopPropagation(); openDayDetails(date); }}
                                 >
-                                    <span aria-hidden="true">Feiertag</span>
+                                    <span aria-hidden="true">{t('holiday', 'Feiertag')}</span>
                                     <strong>{entry.label}</strong>
                                 </div>
                             );
@@ -948,6 +968,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     };
 
     const openVacationModalAndReset = (dateClicked = null, username = null) => {
+        if (!canManage) return;
         resetVacationForm();
         if (!focusUsername && scopedUsers.some(user => user.username === username)) setNewVacationUser(username);
         setVacationCalendarMonth(startOfMonth(dateClicked || activeStartDate));
@@ -960,6 +981,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
     };
 
     const openSickLeaveModalAndReset = (dateClicked = null) => {
+        if (!canManage) return;
         resetSickLeaveForm();
         if (dateClicked) {
             const dateStr = formatLocalDate(dateClicked);
@@ -1054,20 +1076,22 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
                 showNavigation={false}
             />
             <div className="admin-calendar-actions">
-                <button onClick={() => openVacationModalAndReset()} className="create-vacation-button">
+                <button disabled={!canManage} onClick={() => openVacationModalAndReset()} className="create-vacation-button">
                     {t('adminVacation.createVacationButton', 'Urlaub manuell erstellen')}
                 </button>
-                <button onClick={() => openSickLeaveModalAndReset()} className="report-sick-leave-button-admin">
+                <button disabled={!canManage} onClick={() => openSickLeaveModalAndReset()} className="report-sick-leave-button-admin">
                     {t('adminSickLeave.reportButton', 'Krankheit für User melden')}
                 </button>
             </div>
 
             {selectedDayDetails && (
-                <ModalOverlay visible onClose={() => setSelectedDayDetails(null)}>
-                    <div className="modal-content calendar-day-details-modal">
+                <ModalOverlay visible onClose={activeDialog === 'day' ? () => setSelectedDayDetails(null) : undefined}>
+                    <div ref={dayDialogRef} className="modal-content calendar-day-details-modal" role="dialog" aria-modal="true"
+                        aria-labelledby={`${dialogId}-day-title`} tabIndex={-1}
+                        aria-hidden={activeDialog !== 'day' || undefined} inert={activeDialog !== 'day' || undefined}>
                         <div className="calendar-day-details-head">
                             <span>{t('adminCalendar.dayDetailsLabel', 'Tagesübersicht')}</span>
-                            <h3>
+                            <h3 id={`${dialogId}-day-title`}>
                                 {selectedDayDetails.date.toLocaleDateString(t('calendarLocale', 'de-DE'), {
                                     weekday: 'long',
                                     day: '2-digit',
@@ -1108,6 +1132,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
                             <button
                                 type="button"
                                 className="button-confirm"
+                                disabled={!canManage}
                                 onClick={() => {
                                     const detailDate = selectedDayDetails.date;
                                     setSelectedDayDetails(null);
@@ -1129,13 +1154,15 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
             )}
 
             {showVacationModal && (
-                <ModalOverlay visible onClose={handleCloseVacationModal} className="vacation-entry-overlay">
-                    <div className="modal-content large-calendar-modal vacation-entry-modal" role="dialog" aria-modal="true" aria-labelledby="vacation-entry-title">
-                        <h3 id="vacation-entry-title">{editingVacation ? t('adminVacation.editModalTitle', 'Urlaubseintrag bearbeiten') : t('adminVacation.modalTitle', 'Neuen Urlaub für Mitarbeiter anlegen')}</h3>
+                <ModalOverlay visible onClose={activeDialog === 'vacation' ? handleCloseVacationModal : undefined} className="vacation-entry-overlay">
+                    <div ref={vacationDialogRef} className="modal-content large-calendar-modal vacation-entry-modal" role="dialog" aria-modal="true"
+                        aria-labelledby={`${dialogId}-vacation-title`} tabIndex={-1}
+                        aria-hidden={activeDialog !== 'vacation' || undefined} inert={activeDialog !== 'vacation' || undefined}>
+                        <h3 id={`${dialogId}-vacation-title`}>{editingVacation ? t('adminVacation.editModalTitle', 'Urlaubseintrag bearbeiten') : t('adminVacation.modalTitle', 'Neuen Urlaub für Mitarbeiter anlegen')}</h3>
                         {!editingVacation && <p className="vacation-entry-hint">{t('adminVacation.multiPeriodHint', 'Zeitraum im Kalender wählen. Für Urlaub in weiteren Monaten zusätzliche Zeiträume vormerken und gemeinsam speichern.')}</p>}
                         {vacationSaveMessage && <p className="vacation-save-status" role="status">{vacationSaveMessage}</p>}
                         <form onSubmit={handleSubmitVacation}>
-                            <fieldset disabled={isSavingVacation} className="vacation-entry-fields">
+                            <fieldset disabled={!canManage || isSavingVacation} className="vacation-entry-fields">
                             {(!focusUsername || editingVacation?.companyVacation) && (
                             <div className="form-group form-group-checkbox">
                                 <input
@@ -1153,6 +1180,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
                                     <label htmlFor="vacationUserSelect">{t('adminVacation.userSelection', 'Benutzer Auswahl')}:</label>
                                     <select
                                         id="vacationUserSelect"
+                                        data-dialog-initial-focus
                                         value={newVacationUser}
                                         onChange={handleVacationUserChange}
                                         required
@@ -1196,7 +1224,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
                             <div className="vacation-date-inputs">
                             <div className="form-group">
                                 <label htmlFor="vacStartDateInput">{t('adminVacation.startDateLabel', 'Startdatum')}:</label>
-                                <input id="vacStartDateInput" type="date" value={vacationStartDate} onChange={(e) => { setVacationStartDate(e.target.value); setVacationPickerRevision((revision) => revision + 1); const date = parseDateString(e.target.value); if (date) setVacationCalendarMonth(startOfMonth(date)); }} required={Boolean(editingVacation) || pendingVacationPeriods.length === 0 || Boolean(vacationEndDate)} />
+                                <input id="vacStartDateInput" type="date" data-dialog-initial-focus value={vacationStartDate} onChange={(e) => { setVacationStartDate(e.target.value); setVacationPickerRevision((revision) => revision + 1); const date = parseDateString(e.target.value); if (date) setVacationCalendarMonth(startOfMonth(date)); }} required={Boolean(editingVacation) || pendingVacationPeriods.length === 0 || Boolean(vacationEndDate)} />
                             </div>
                             <div className="form-group">
                                 <label htmlFor="vacEndDateInput">{t('adminVacation.endDateLabel', 'Enddatum')}:</label>
@@ -1251,7 +1279,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
                                         {t('adminVacation.delete.buttonTitle', 'Urlaub loeschen')}
                                     </button>
                                 )}
-                                <button type="submit" className="button-confirm" disabled={isSavingVacation || (!editingVacation && pendingVacationPeriods.length === 0 && (!vacationStartDate || !vacationEndDate))}>
+                                <button type="submit" className="button-confirm" disabled={!canManage || isSavingVacation || (!editingVacation && pendingVacationPeriods.length === 0 && (!vacationStartDate || !vacationEndDate))}>
                                     {isSavingVacation ? t('saving', 'Wird gespeichert …') : editingVacation ? t('adminVacation.updateButton', 'Urlaub aktualisieren') : pendingVacationPeriods.length > 0 ? t('adminVacation.savePeriods', 'Zeiträume speichern') : t('adminVacation.confirmButton', 'Urlaub erstellen')}
                                 </button>
                                 <button type="button" onClick={handleCloseVacationModal} className="button-cancel">{t('close', 'Schließen')}</button>
@@ -1263,9 +1291,11 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
             )}
 
             {showSickLeaveModal && (
-                <ModalOverlay visible onClose={handleCloseSickLeaveModal}>
-                    <div className="modal-content">
-                        <h3>{editingSickLeave ? t('adminSickLeave.editModalTitle', 'Krankmeldung bearbeiten') : t('adminSickLeave.modalTitle', 'Krankheit für Benutzer melden')}</h3>
+                <ModalOverlay visible onClose={activeDialog === 'sick' ? handleCloseSickLeaveModal : undefined}>
+                    <div ref={sickDialogRef} className="modal-content" role="dialog" aria-modal="true"
+                        aria-labelledby={`${dialogId}-sick-title`} tabIndex={-1}
+                        aria-hidden={activeDialog !== 'sick' || undefined} inert={activeDialog !== 'sick' || undefined}>
+                        <h3 id={`${dialogId}-sick-title`}>{editingSickLeave ? t('adminSickLeave.editModalTitle', 'Krankmeldung bearbeiten') : t('adminSickLeave.modalTitle', 'Krankheit für Benutzer melden')}</h3>
                         <form onSubmit={handleSubmitSickLeave}>
                             <div className="form-group">
                                 <label htmlFor="sickLeaveUserSelect">{t('adminSickLeave.userSelection', 'Benutzer Auswahl')}:</label>
@@ -1307,7 +1337,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
                                         {t('adminSickLeave.deleteButton', 'Krankmeldung loeschen')}
                                     </button>
                                 )}
-                                <button type="submit" className="button-confirm" disabled={isSavingSickLeave}>
+                                <button type="submit" className="button-confirm" disabled={!canManage || isSavingSickLeave}>
                                     {isSavingSickLeave ? t('saving', 'Wird gespeichert …') : editingSickLeave ? t('adminSickLeave.updateButtonModal', 'Krankmeldung aktualisieren') : t('adminSickLeave.reportButtonModal', 'Krankmeldung speichern')}
                                 </button>
                                 <button type="button" onClick={handleCloseSickLeaveModal} className="button-cancel" disabled={isSavingSickLeave}>{t('cancel', 'Abbrechen')}</button>
@@ -1319,8 +1349,9 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
 
             {absenceToDelete && (
                 <ModalOverlay visible onClose={closeDeleteAbsenceConfirmation}>
-                    <div className="modal-content delete-confirmation-modal absence-delete-modal">
-                        <h3>{t('adminCalendar.deleteAbsenceTitle', 'Abwesenheit loeschen bestaetigen')}</h3>
+                    <div ref={deleteDialogRef} className="modal-content delete-confirmation-modal absence-delete-modal" role="dialog"
+                        aria-modal="true" aria-labelledby={`${dialogId}-delete-title`} tabIndex={-1}>
+                        <h3 id={`${dialogId}-delete-title`}>{t('adminCalendar.deleteAbsenceTitle', 'Abwesenheit loeschen bestaetigen')}</h3>
                         <p>
                             {t('adminCalendar.deleteAbsenceQuestion', 'Moechten Sie diesen Eintrag wirklich loeschen?')}{' '}
                             <strong>{formatUserLongName(absenceToDelete.item.username)}</strong>{' '}
@@ -1349,6 +1380,7 @@ const VacationCalendarAdmin = forwardRef(({ vacationRequests, onReloadVacations,
                                 type="button"
                                 onClick={closeDeleteAbsenceConfirmation}
                                 className="button-cancel"
+                                data-dialog-initial-focus
                                 disabled={isDeletingAbsence}
                             >
                                 {t('cancel', 'Abbrechen')}
@@ -1382,6 +1414,7 @@ VacationCalendarAdmin.propTypes = {
     companyUsers: PropTypes.array,
     focusUsername: PropTypes.string,
     visibleUsernames: PropTypes.arrayOf(PropTypes.string),
+    canManage: PropTypes.bool,
 };
 
 export default VacationCalendarAdmin;

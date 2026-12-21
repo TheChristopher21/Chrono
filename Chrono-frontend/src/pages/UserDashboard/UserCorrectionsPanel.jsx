@@ -4,6 +4,7 @@ import PropTypes from "prop-types";
 import { addDays, formatDate, formatTime } from "./userDashUtils"; // formatTime hinzugefügt
 import "../../styles/UserDashboardScoped.css"; // Stellt sicher, dass die Styles hier auch referenziert werden
 import { formatRequestAdmin } from "../../utils/correctionActor";
+import { EmployeeHoursTrace } from '../../components/HoursTrace';
 
 const UserCorrectionsPanel = ({
                                   t,
@@ -124,7 +125,7 @@ const UserCorrectionsPanel = ({
                                                 </p>
                                             )}
                                         </div>
-                                        {/* Keine Aktionsbuttons für User hier, nur Anzeige */}
+                                        <EmployeeHoursTrace requestId={req.id} />
                                     </li>
                                 );
                             })}

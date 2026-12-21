@@ -4,6 +4,9 @@ import com.chrono.chrono.entities.*;
 import com.chrono.chrono.repositories.*;
 import com.chrono.chrono.services.payroll.*;
 import com.chrono.chrono.dto.TimePeriodSummaryDTO;
+import com.chrono.chrono.dto.CorrectionImpactDTO;
+import com.chrono.chrono.dto.DailyTimeSummaryDTO;
+import com.chrono.chrono.dto.TimeTrackingEntryDTO;
 import com.chrono.chrono.services.accounting.AccountingService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.*;
@@ -14,6 +17,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,7 +26,8 @@ import static org.mockito.Mockito.*;
 @DataJpaTest(showSql=false,properties={"spring.jpa.hibernate.ddl-auto=create-drop","spring.flyway.enabled=false"})
 @ActiveProfiles("test")
 @Import({PayrollService.class,PayrollCorrectionService.class,PayrollCalculationService.class,PayrollLedgerService.class,
-        PayrollApprovalGuard.class,TaxCalculationService.class,SwissSourceTax.class,PayrollTermsIntegrationTest.Json.class})
+        PayrollApprovalGuard.class,TaxCalculationService.class,SwissSourceTax.class,PayrollTermsIntegrationTest.Json.class,
+        PayrollTimeTraceService.class,PayrollTimeImpactCalculator.class,AccessControlService.class})
 class PayrollCorrectionIntegrationTest {
     @MockitoBean PayrollTermsService terms;
     @MockitoBean PayrollConfigurationService configuration;
@@ -31,12 +36,19 @@ class PayrollCorrectionIntegrationTest {
     @MockitoBean EmailService mail;
     @MockitoBean PdfService pdf;
     @MockitoBean AccountingService accounting;
+    @MockitoBean CorrectionRequestService correctionRequests;
+    @MockitoBean UserPermissionService permissions;
     @Autowired PayrollService payroll;
     @Autowired PayrollCorrectionService corrections;
     @Autowired PayrollLedgerService ledger;
     @Autowired PayslipRepository slips;
     @Autowired CompanyRepository companies;
     @Autowired UserRepository users;
+    @Autowired TimeCorrectionTraceRepository timeCorrectionTraces;
+    @Autowired TimeTrackingEntryRepository timeTrackingEntries;
+    @Autowired PayrollTimeTraceOutcomeRepository timeCorrectionOutcomes;
+    @Autowired PayrollTimeTraceService timeTraceService;
+    @Autowired jakarta.persistence.EntityManager entities;
     @Autowired ObjectMapper json;
     @MockitoSpyBean PayrollCalculationService calculations;
     User user;
@@ -57,6 +69,133 @@ class PayrollCorrectionIntegrationTest {
         payroll.approvePayslip(slip.getId(),"fixture"); return slip;
     }
     PayrollCorrectionService.Request request() { return new PayrollCorrectionService.Request("Vertrag rückwirkend berichtigt",LocalDate.of(2026,10,16),null); }
+
+    @Test void timeCorrectionLinksOnlyTheNewApprovedDeltaWithoutRewritingTheOriginal() {
+        user.setIsHourly(true);
+        users.saveAndFlush(user);
+        rules.put(1, PayrollTestTerms.change(PayrollTestTerms.swiss(), Map.of("payType", "HOURLY", "amount", "30")));
+        LocalDate day = LocalDate.of(2026, 1, 12);
+        var before = workedDay(day, 101L, 102L, 8);
+        var after = workedDay(day, 103L, 104L, 9);
+        var unchanged = workedDay(day.plusDays(1), 105L, 106L, 8);
+        var current = new java.util.concurrent.atomic.AtomicReference<>(before);
+        when(tracking.getUserPeriodSummary(any(), any(), any())).thenAnswer(args -> new TimePeriodSummaryDTO(
+                "fixture", args.getArgument(1), args.getArgument(2), 0, 0, 0, 0, 0, List.of(current.get(), unchanged)));
+        var original = approve(1);
+        Long originalId = original.getId();
+        var originalFingerprint = fingerprint(original);
+        var originalEarnings = original.getEarnings().stream().map(p -> p.getType() + ":" + p.getAmount()).toList();
+        var trace = timeCorrectionTraces.saveAndFlush(new TimeCorrectionTrace(user, 1L, day, Instant.now(),
+                proofSnapshot(before), proofSnapshot(after), 60, null));
+        current.set(after);
+
+        var batch = corrections.generate(original.getId(), request(), "test-admin");
+        var delta = batch.get(0);
+        assertFalse(timeCorrectionOutcomes.existsById(trace.getId()));
+        payroll.approveBatch(List.of(delta.getId()), "time correction reviewed");
+        var proof = timeTraceService.findForPayslip(delta.getId(), user).get(0);
+        assertEquals(trace.getId(), proof.traceId());
+        assertEquals(PayrollTimeTraceService.Status.IN_PAYSLIP, proof.status());
+        assertEquals("Base salary", proof.component());
+        assertEquals(0, new BigDecimal("30.00").compareTo(proof.amount()));
+        assertTrue(timeTraceService.findForPayslip(originalId, user).isEmpty());
+
+        entities.flush();
+        entities.clear();
+        var originalFromDatabase = slips.findById(originalId).orElseThrow();
+        assertEquals(originalFingerprint, fingerprint(originalFromDatabase));
+        assertEquals(originalEarnings, originalFromDatabase.getEarnings().stream().map(p -> p.getType() + ":" + p.getAmount()).toList());
+    }
+
+    @Test void externalExportIsRetryableAndConfirmationDoesNotCreateOrModifyPayrollDocuments() {
+        user.setIsHourly(true);
+        users.saveAndFlush(user);
+        when(employment.resolveUserSnapshotForDate(any(), any())).thenReturn(user);
+        LocalDate day = LocalDate.of(2026, 1, 12);
+        var clockIn = timeTrackingEntries.saveAndFlush(new TimeTrackingEntry(user, day.atTime(8, 0), TimeTrackingEntry.PunchType.START, TimeTrackingEntry.PunchSource.USER_CORRECTION));
+        var clockOut = timeTrackingEntries.saveAndFlush(new TimeTrackingEntry(user, day.atTime(17, 0), TimeTrackingEntry.PunchType.ENDE, TimeTrackingEntry.PunchSource.USER_CORRECTION));
+        var trace = timeCorrectionTraces.saveAndFlush(new TimeCorrectionTrace(user, 1L, day, Instant.now(),
+                proofSnapshot(workedDay(day, 101L, 102L, 8)), proofSnapshot(workedDay(day, clockIn.getId(), clockOut.getId(), 9)), 60, null));
+        User admin = new User();
+        admin.setId(500L);
+        admin.setCompany(user.getCompany());
+        admin.setRoles(Set.of(new Role("ROLE_PAYROLL_ADMIN")));
+        User otherAdmin = new User();
+        otherAdmin.setId(501L);
+        otherAdmin.setRoles(admin.getRoles());
+        otherAdmin.setCompany(companies.saveAndFlush(new Company("Unrelated payroll")));
+        assertTrue(timeTraceService.findOpen(otherAdmin).isEmpty());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> timeTraceService.createExport(List.of(trace.getId()), otherAdmin));
+        assertEquals(PayrollTimeTraceService.Status.WAITING_PAYROLL, timeTraceService.findOpen(admin).get(0).status());
+        String csv = timeTraceService.createExport(List.of(trace.getId()), admin);
+        assertEquals(csv, timeTraceService.createExport(List.of(trace.getId()), admin));
+        assertTrue(csv.contains(trace.getId() + ";" + user.getId() + ";" + day + ";60"));
+        assertEquals(PayrollTimeTraceService.Status.EXPORTED, timeTraceService.findOpen(admin).get(0).status());
+
+        var confirmed = timeTraceService.confirmExternal(trace.getId(), "LOHN-001", day.plusDays(19), admin);
+        assertEquals(PayrollTimeTraceService.Status.EXTERNAL_CONFIRMED, confirmed.status());
+        assertEquals("LOHN-001", confirmed.reference());
+        assertNull(confirmed.payslipId());
+        assertTrue(timeTraceService.findOpen(admin).isEmpty());
+        assertEquals(0, slips.count());
+
+        rules.put(1, PayrollTestTerms.change(PayrollTestTerms.swiss(), Map.of("payType", "HOURLY", "amount", "30")));
+        var accountedDay = workedDay(day, clockIn.getId(), clockOut.getId(), 9);
+        var unchangedDay = workedDay(day.plusDays(1), 107L, 108L, 8);
+        when(tracking.getUserPeriodSummary(any(), any(), any())).thenAnswer(args -> new TimePeriodSummaryDTO(
+                "fixture", args.getArgument(1), args.getArgument(2), 0, 0, 0, 0, 0, List.of(accountedDay, unchangedDay)));
+        var internal = approve(1);
+        var overlap = timeTraceService.findOpen(admin).get(0);
+        assertEquals(PayrollTimeTraceService.Status.PROCESSING_OVERLAP, overlap.status());
+        assertEquals(internal.getId(), overlap.payslipId());
+        assertEquals("LOHN-001", overlap.reference());
+    }
+
+    @Test void repeatedOrReplacedPunchesDoNotProduceAPartialOrStaleExport() {
+        user.setIsHourly(true);
+        users.saveAndFlush(user);
+        when(employment.resolveUserSnapshotForDate(any(), any())).thenReturn(user);
+        LocalDate day = LocalDate.of(2026, 1, 12);
+        var before = proofSnapshot(workedDay(day, 101L, 102L, 8));
+        var firstAfter = proofSnapshot(workedDay(day, 103L, 104L, 9));
+        var first = timeCorrectionTraces.saveAndFlush(new TimeCorrectionTrace(user, 1L, day,
+                Instant.parse("2026-01-13T08:00:00Z"), before, firstAfter, 60, null));
+        User admin = new User();
+        admin.setId(500L);
+        admin.setCompany(user.getCompany());
+        admin.setRoles(Set.of(new Role("ROLE_PAYROLL_ADMIN")));
+
+        assertEquals("LIVE_PUNCHES_CHANGED", timeTraceService.findOpen(admin).get(0).reason());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> timeTraceService.createExport(List.of(first.getId()), admin));
+        var second = timeCorrectionTraces.saveAndFlush(new TimeCorrectionTrace(user, 2L, day,
+                Instant.parse("2026-01-14T08:00:00Z"), firstAfter, proofSnapshot(workedDay(day, 105L, 106L, 9)), 0, null));
+        var open = timeTraceService.findOpen(admin);
+        assertEquals(1, open.size());
+        assertEquals(second.getId(), open.get(0).traceId());
+        assertEquals("REPEATED_CORRECTION", open.get(0).reason());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> timeTraceService.createExport(List.of(second.getId()), admin));
+        assertEquals(0, timeCorrectionOutcomes.count());
+    }
+
+    private DailyTimeSummaryDTO workedDay(LocalDate day, long startId, long endId, int durationHours) {
+        var start = new TimeTrackingEntry(user, day.atTime(8, 0), TimeTrackingEntry.PunchType.START, TimeTrackingEntry.PunchSource.USER_CORRECTION);
+        start.setId(startId);
+        var end = new TimeTrackingEntry(user, day.atTime(8 + durationHours, 0), TimeTrackingEntry.PunchType.ENDE, TimeTrackingEntry.PunchSource.USER_CORRECTION);
+        end.setId(endId);
+        var primaryTimes = new DailyTimeSummaryDTO.PrimaryTimes(day.atTime(8, 0).toLocalTime(), day.atTime(8 + durationHours, 0).toLocalTime(), false);
+        var result = new DailyTimeSummaryDTO(user.getUsername(), day, durationHours * 60, 0,
+                List.of(TimeTrackingEntryDTO.fromEntity(start), TimeTrackingEntryDTO.fromEntity(end)), null, false, primaryTimes);
+        result.setExpectedMinutes(0);
+        return result;
+    }
+
+    private static CorrectionImpactDTO.Snapshot proofSnapshot(DailyTimeSummaryDTO day) {
+        return new CorrectionImpactDTO.Snapshot(day.getEntries().stream().map(punch -> new CorrectionImpactDTO.Punch(
+                punch.getId(), punch.getEntryTimestamp(), punch.getPunchType())).toList(),
+                day.getWorkedMinutes(), day.getBreakMinutes(), day.getExpectedMinutes());
+    }
+
     @Test void chainRecomputesAllFollowingMonthsAndPreservesOriginalsAndApprovals() throws Exception {
         var originals=List.of(approve(1),approve(2),approve(3));
         var before=originals.stream().map(this::fingerprint).toList();

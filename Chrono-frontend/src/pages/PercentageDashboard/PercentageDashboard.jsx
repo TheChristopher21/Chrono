@@ -4,6 +4,7 @@ import { useNavigate, Link } from "react-router-dom";
 import Navbar from '../../components/Navbar';
 import AccessiblePagesPanel from '../../components/AccessiblePagesPanel.jsx';
 import api from '../../utils/api';
+import { submitDayCorrection } from '../../utils/correctionRequests';
 import { useNotification } from '../../context/NotificationContext';
 import { useTranslation } from '../../context/LanguageContext';
 import { useAuth } from "../../context/AuthContext.jsx";
@@ -312,26 +313,13 @@ const PercentageDashboard = () => {
             notify(t('hourlyDashboard.userNotFound'), 'error');
             return;
         }
-        const correctionPromises = entries.map(entry => {
-            const params = new URLSearchParams({
-                username: currentUser.username,
-                reason: reason,
-                requestDate: correctionDate,
-                desiredTimestamp: `${correctionDate}T${entry.time}:00`,
-                desiredPunchType: entry.type
-            });
-            if (entry.targetEntryId !== undefined && entry.targetEntryId !== null) {
-                params.append('targetEntryId', entry.targetEntryId);
-            }
-            return api.post(`/api/correction/create?${params.toString()}`, null);
-        });
         try {
-            await Promise.all(correctionPromises);
+            await submitDayCorrection(currentUser.username, correctionDate, reason, entries);
             notify(t('userDashboard.correctionSuccess'), 'success');
             setShowCorrectionModal(false);
         } catch (error) {
             console.error('Fehler beim Absenden der Korrekturanträge:', error);
-            const errorMsg = error.response?.data?.message || 'Ein oder mehrere Anträge konnten nicht gesendet werden.';
+            const errorMsg = error.response?.data?.message || t('hoursTrace.submitFailed', 'Der Tagesantrag konnte nicht gesendet werden.');
             notify(errorMsg, 'error');
         }
     };

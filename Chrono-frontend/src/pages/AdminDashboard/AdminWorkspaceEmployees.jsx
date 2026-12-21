@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { getUserDisplayName } from '../../utils/userDisplay';
 import { formatLocalDate } from '../../utils/dateUtils';
 import { isHourlyEmploymentModel, minutesToHHMM } from './adminDashboardUtils';
-import { groupWorkspaceCorrections, isWorkspacePending, workspaceAbsences } from './adminWorkspaceData';
+import { groupWorkspaceCorrections, isWorkspacePending, workspaceAbsences, workspaceDepartment } from './adminWorkspaceData';
 import './AdminWorkspaceEmployees.css';
 
 const EMPTY = [];
@@ -38,7 +38,7 @@ export default function AdminWorkspaceEmployees({
         });
     }, [users, balances, vacations, corrections, sickLeaves, issueRows, today]);
     const filtered = useMemo(() => rows.filter(row => {
-        const text = `${row.name} ${row.user.username} ${row.user.departmentName || ''}`.toLocaleLowerCase();
+        const text = `${row.name} ${row.user.username} ${workspaceDepartment(row.user)}`.toLocaleLowerCase();
         return text.includes(query.trim().toLocaleLowerCase()) && (filter === 'all'
             || filter === 'attention' && row.needsAttention
             || filter === 'absent' && row.activeAbsences.length > 0
@@ -76,7 +76,7 @@ export default function AdminWorkspaceEmployees({
         {loadError && <p className="aw-people-warning" role="status">{t('adminWorkspace.employeeStale', 'Die Daten sind nicht vollständig aktualisiert. Angezeigte Angaben können veraltet sein.')}</p>}
         {shown.length ? <ul className="aw-people-list">{shown.map(row => <li key={row.user.username} data-employee={row.user.username}>
             <div className="aw-people-identity"><span className="aw-avatar" aria-hidden="true">{row.name.split(/\s+/).slice(0, 2).map(word => word[0]).join('')}</span><div>
-                <button type="button" className="aw-task-name" onClick={() => onOpenEmployee?.(row.user.username)}>{row.name}</button><small>{row.user.departmentName || row.user.username}</small>
+                <button type="button" className="aw-task-name" onClick={() => onOpenEmployee?.(row.user.username)}>{row.name}</button><small>{workspaceDepartment(row.user) || row.user.username}</small>
             </div></div>
             <div className="aw-people-state">
                 <div className="aw-people-badges">

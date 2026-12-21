@@ -2,6 +2,8 @@ package com.chrono.chrono.controller;
 
 import com.chrono.chrono.security.CompanyScope;
 import com.chrono.chrono.dto.AdminCorrectionRequestDTO;
+import com.chrono.chrono.dto.CorrectionGroupSubmission;
+import com.chrono.chrono.dto.CorrectionImpactDTO;
 import com.chrono.chrono.dto.CorrectionRequest;
 import com.chrono.chrono.entities.User;
 import com.chrono.chrono.repositories.RoleRepository;
@@ -18,6 +20,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import java.security.Principal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -94,6 +97,27 @@ public class CorrectionRequestController {
         } catch (RuntimeException e) {
             logger.error("Fehler beim Erstellen des Korrekturantrags für {}: {}", username, e.getMessage(), e);
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("message", "Interner Fehler beim Erstellen des Antrags."));
+        }
+    }
+
+    @PostMapping("/create-group")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<?> createCorrectionGroup(@RequestBody CorrectionGroupSubmission submission, Principal principal) {
+        if (submission.username() == null || submission.username().isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("message", "Der Benutzername fehlt."));
+        }
+        try {
+            if (!canAccessUserRecords(principal, submission.username())) {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                        .body(Map.of("message", "Sie dürfen keine Korrekturanträge für andere Benutzer erstellen."));
+            }
+            return ResponseEntity.status(HttpStatus.CREATED).body(correctionRequestService.createGroup(submission));
+        } catch (ResponseStatusException exception) {
+            return ResponseEntity.status(exception.getStatusCode()).body(Map.of("message", exception.getReason()));
+        } catch (AccessDeniedException | SecurityException exception) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", exception.getMessage()));
+        } catch (IllegalArgumentException exception) {
+            return ResponseEntity.badRequest().body(Map.of("message", exception.getMessage()));
         }
     }
 
@@ -220,11 +244,18 @@ public class CorrectionRequestController {
                 .anyMatch(role -> roleName.equals(role.getRoleName()));
     }
 
+    @GetMapping("/{id}/impact")
+    @PreAuthorize("isAuthenticated()")
+    public CorrectionImpactDTO getImpact(@PathVariable Long id, Principal principal) {
+        return correctionRequestService.getImpact(id, principal.getName());
+    }
+
     @PostMapping("/approve/{id}")
     @PreAuthorize("hasRole('ADMIN') or hasRole('SUPERADMIN')")
     public ResponseEntity<?> approveRequest(
             @PathVariable Long id,
             @RequestParam(required = false) String comment,
+            @RequestParam(required = false) String revision,
             Principal principal
     ) {
         try {
@@ -236,11 +267,15 @@ public class CorrectionRequestController {
                     UserPermissionService.ACCESS_MANAGE,
                     "Keine Berechtigung für Änderungen im Admin-Dashboard."
             );
-            CorrectionRequest approvedRequest = correctionRequestService.approveRequest(id, comment, principal.getName());
+            CorrectionRequest approvedRequest = revision == null
+                    ? correctionRequestService.approveRequest(id, comment, principal.getName())
+                    : correctionRequestService.approveRequest(id, comment, principal.getName(), revision);
             return ResponseEntity.ok(approvedRequest);
-        } catch (SecurityException e) {
+        } catch (AccessDeniedException | SecurityException e) {
             logger.warn("Sicherheitsverletzung beim Genehmigen des Korrekturantrags ID {} durch {}: {}", id, principal.getName(), e.getMessage());
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(Map.of("message", e.getReason()));
         } catch (RuntimeException e) {
             logger.error("Fehler beim Genehmigen des Korrekturantrags ID {} durch {}: {}", id, principal.getName(), e.getMessage(), e);
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(Map.of("message", e.getMessage()));
@@ -266,7 +301,7 @@ public class CorrectionRequestController {
             );
             CorrectionRequest deniedRequest = correctionRequestService.denyRequest(id, comment, principal.getName());
             return ResponseEntity.ok(deniedRequest);
-        } catch (SecurityException e) {
+        } catch (AccessDeniedException | SecurityException e) {
             logger.warn("Sicherheitsverletzung beim Ablehnen des Korrekturantrags ID {} durch {}: {}", id, principal.getName(), e.getMessage());
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
         } catch (RuntimeException e) {

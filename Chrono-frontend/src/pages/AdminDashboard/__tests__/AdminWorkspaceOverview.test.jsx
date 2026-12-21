@@ -8,9 +8,9 @@ vi.mock('../../../utils/api', () => ({ default: apiMock }));
 
 const t = (_key, fallback) => fallback;
 const users = [
-    { username: 'Mirjam', firstName: 'Mirjam', lastName: 'Burkart', departmentName: 'Atelier' },
-    { username: 'Luca', firstName: 'Luca', lastName: 'Meier', departmentName: 'Atelier' },
-    { username: 'Jonas', firstName: 'Jonas', lastName: 'Weber', departmentName: 'Beratung' },
+    { username: 'Mirjam', firstName: 'Mirjam', lastName: 'Burkart', department: 'Atelier' },
+    { username: 'Luca', firstName: 'Luca', lastName: 'Meier', department: 'Atelier' },
+    { username: 'Jonas', firstName: 'Jonas', lastName: 'Weber', department: 'Beratung' },
 ];
 const correction = (id, extra = {}) => ({
     id, username: 'Mirjam', requestDate: '2026-09-12', reason: 'Termin dauerte länger.',
@@ -405,6 +405,17 @@ describe('AdminWorkspaceOverview', () => {
         expect(container.querySelector('.aw-balances')).not.toBeInTheDocument();
         expect(localStorage.getItem('adminDashboard_layout')).toBe('untouched');
         expect(JSON.parse(localStorage.getItem('chrono:admin-workspace-overview:v1::view'))).toEqual({ team: true, balances: false });
+    });
+
+    it('does not let a workspace view grant use the classic dashboard manage grant', () => {
+        const input = props({ currentUser: { username: 'viewer', roles: ['ROLE_ADMIN'],
+            pagePermissions: { adminDashboard: 'MANAGE', adminDashboardWorkspace: 'VIEW' } }, allCorrections: [correction(1)] });
+        render(<AdminWorkspaceOverview {...input} />);
+        openCorrection();
+        const approve = screen.getByRole('button', { name: 'Genehmigen' });
+        expect(approve).toBeDisabled();
+        fireEvent.click(approve);
+        expect(input.onApproveCorrection).not.toHaveBeenCalled();
     });
 
     it('loads authoritative vacation balance only when a request is expanded', async () => {

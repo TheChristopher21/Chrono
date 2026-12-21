@@ -1,5 +1,9 @@
 package com.chrono.chrono.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
@@ -22,7 +26,10 @@ public class DailyTimeSummaryDTO {
         private LocalTime lastEndTime;
         private boolean isOpen;
 
-        public PrimaryTimes(LocalTime firstStartTime, LocalTime lastEndTime, boolean isOpen) {
+        @JsonCreator
+        public PrimaryTimes(@JsonProperty("firstStartTime") LocalTime firstStartTime,
+                            @JsonProperty("lastEndTime") LocalTime lastEndTime,
+                            @JsonProperty("open") @JsonAlias("isOpen") boolean isOpen) {
             this.firstStartTime = firstStartTime;
             this.lastEndTime = lastEndTime;
             this.isOpen = isOpen;

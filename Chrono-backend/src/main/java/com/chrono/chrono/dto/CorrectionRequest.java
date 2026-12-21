@@ -59,6 +59,9 @@ public class CorrectionRequest {
     @Column(name = "processed_by_admin_initials", length = 10)
     private String processedByAdminInitials;
 
+    @Column(name = "trace_id", length = 36)
+    private String traceId;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "user_id", nullable = false)
     @JsonBackReference("user-correctionRequests")
@@ -132,6 +135,8 @@ public class CorrectionRequest {
     public void setProcessedByAdminUsername(String processedByAdminUsername) { this.processedByAdminUsername = processedByAdminUsername; }
     public String getProcessedByAdminInitials() { return processedByAdminInitials; }
     public void setProcessedByAdminInitials(String processedByAdminInitials) { this.processedByAdminInitials = processedByAdminInitials; }
+    public String getTraceId() { return traceId; }
+    public void setTraceId(String traceId) { this.traceId = traceId; }
     public LocalDate getRequestDate() { return requestDate; }
     public void setRequestDate(LocalDate requestDate) { this.requestDate = requestDate; }
     public String getUserPassword() { return userPassword; }

@@ -1,10 +1,46 @@
+import { adminWorkspaceTranslations } from './adminWorkspaceTranslations.js';
+import { hoursTraceEnglish } from './hoursTraceTranslations.js';
+
 // Broad page-level translations for keys that are used by route components and shared page widgets.
 // Generated from existing t() fallback copy so every page has German and English text.
 export const additionalTranslations = {
     "de": {
         "companyScope": { "superadmin": "Superadmin · Firmenansicht", "choose": "Firma auswählen", "description": "Öffne eine Firma, um ihre Mitarbeitenden, Anträge, Zeiten und Module zu sehen.", "management": "Zur Firmenverwaltung", "search": "Firma suchen", "searchHint": "Name oder Ort", "loadError": "Die Firmen konnten nicht geladen werden.", "companies": "Firmen", "employees": "Mitarbeitende", "inactive": "Inaktiv", "open": "Firma ansehen", "noResults": "Keine Firmen gefunden.", "active": "Aktuelle Firma", "company": "Firma", "change": "Firma wechseln" },
-        "adminWorkspace": { "searchPages": "Bereich suchen", "noPages": "Kein passender Bereich" },
-        "adminWorkspaceRequests": { "backToList": "Zur Antragsliste", "browse": "Anträge durchgehen", "previous": "Vorheriger Antrag", "next": "Nächster Antrag" },
+        ...adminWorkspaceTranslations.de,
+        "pageCatalog": { "pages": { "adminDashboardWorkspace": { "label": "Neues Dashboard", "description": "Neue Arbeitsübersicht für Zeitprüfung, Anträge und Urlaubsplanung." } } },
+        "dashboardLayout": {
+            "customize": "Dashboard anpassen",
+            "finish": "Fertig",
+            "configurationTitle": "Dashboard-Bereiche",
+            "configurationHint": "Bereiche ein- oder ausblenden, verschieben und in der Größe anpassen.",
+            "reset": "Standard wiederherstellen",
+            "show": "Anzeigen",
+            "hide": "Ausblenden",
+            "moveUp": "Nach oben",
+            "moveDown": "Nach unten",
+            "size": "Größe",
+            "drag": "Zum Verschieben ziehen",
+            "serverSaved": "Mit dem Benutzerkonto synchronisiert",
+            "localSaved": "Lokal auf diesem Gerät gespeichert",
+            "loading": "Einstellungen werden geladen",
+            "saving": "Wird gespeichert …",
+            "empty": "Für dieses Dashboard sind keine Bereiche verfügbar.",
+            "fullWidth": "Volle Breite",
+            "position": "Position"
+        },
+        "holiday": "Feiertag",
+        "sort": "Sortierung",
+        "sick": "Krank",
+        "until": "bis",
+        "previousPage": "Vorherige Seite",
+        "nextPage": "Nächste Seite",
+        "optional": "optional",
+        "saving": "Wird gespeichert…",
+        "team": "Team",
+        "retry": "Erneut versuchen",
+        "showLess": "Weniger anzeigen",
+        "unknown": "Unbekannt",
+        "username": "Benutzername",
         "accounting": {
             "accountActive": "Aktiv",
             "accountClass": "Klasse",
@@ -117,6 +153,8 @@ export const additionalTranslations = {
             "noVacationToday": "Niemand ist an diesem Tag im Urlaub."
         },
         "adminDashboard": {
+            "quickAccess": "Schnellzugriff",
+            "punching": "Wird gestempelt …",
             "modulesSubtitleDetailed": "Diese Kacheln richten sich direkt nach den vergebenen Benutzerrechten.",
             "overview": {
                 "cards": {
@@ -917,8 +955,42 @@ export const additionalTranslations = {
     },
     "en": {
         "companyScope": { "superadmin": "Superadmin · Company view", "choose": "Select a company", "description": "Open a company to see its employees, requests, working hours and modules.", "management": "Company management", "search": "Find a company", "searchHint": "Name or city", "loadError": "Companies could not be loaded.", "companies": "companies", "employees": "employees", "inactive": "Inactive", "open": "View company", "noResults": "No companies found.", "active": "Current company", "company": "Company", "change": "Switch company" },
-        "adminWorkspace": { "searchPages": "Find a section", "noPages": "No matching section" },
-        "adminWorkspaceRequests": { "backToList": "Back to requests", "browse": "Browse requests", "previous": "Previous request", "next": "Next request" },
+        ...adminWorkspaceTranslations.en,
+        hoursTrace: hoursTraceEnglish,
+        "pageCatalog": { "pages": { "adminDashboardWorkspace": { "label": "New dashboard", "description": "New workspace for time review, requests and leave planning." } } },
+        "dashboardLayout": {
+            "customize": "Customize dashboard",
+            "finish": "Done",
+            "configurationTitle": "Dashboard sections",
+            "configurationHint": "Show, hide, move and resize sections.",
+            "reset": "Restore defaults",
+            "show": "Show",
+            "hide": "Hide",
+            "moveUp": "Move up",
+            "moveDown": "Move down",
+            "size": "Size",
+            "drag": "Drag to move",
+            "serverSaved": "Synced with your account",
+            "localSaved": "Saved locally on this device",
+            "loading": "Loading preferences",
+            "saving": "Saving …",
+            "empty": "No sections are available for this dashboard.",
+            "fullWidth": "Full width",
+            "position": "Position"
+        },
+        "holiday": "Public holiday",
+        "sort": "Sort order",
+        "sick": "Sick",
+        "until": "until",
+        "previousPage": "Previous page",
+        "nextPage": "Next page",
+        "optional": "optional",
+        "saving": "Saving…",
+        "team": "Team",
+        "retry": "Try again",
+        "showLess": "Show less",
+        "unknown": "Unknown",
+        "username": "Username",
         "accounting": {
             "accountActive": "Active",
             "accountClass": "class",
@@ -1031,6 +1103,8 @@ export const additionalTranslations = {
             "noVacationToday": "Nobody is on vacation that day."
         },
         "adminDashboard": {
+            "quickAccess": "Quick access",
+            "punching": "Recording punch …",
             "modulesSubtitleDetailed": "These tiles are directly based on the assigned user rights.",
             "overview": {
                 "cards": {

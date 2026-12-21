@@ -12,6 +12,7 @@ import org.slf4j.LoggerFactory; // SLF4J Logger importieren
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
@@ -219,7 +220,7 @@ public class VacationController {
             );
             VacationRequest request = vacationService.approveVacation(id, principal.getName());
             return ResponseEntity.ok(request);
-        } catch (SecurityException e) {
+        } catch (AccessDeniedException | SecurityException e) {
             logger.warn("SecurityException in approve vacation for id {}: {}", id, e.getMessage());
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
         } catch (RuntimeException e) {
@@ -241,7 +242,7 @@ public class VacationController {
             );
             VacationRequest request = vacationService.denyVacation(id, principal.getName());
             return ResponseEntity.ok(request);
-        } catch (SecurityException e) {
+        } catch (AccessDeniedException | SecurityException e) {
             logger.warn("SecurityException in deny vacation for id {}: {}", id, e.getMessage());
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
         } catch (RuntimeException e) {
@@ -309,7 +310,7 @@ public class VacationController {
         } catch (IllegalArgumentException e) {
             logger.warn("IllegalArgumentException in updateVacation for id {}: {}", id, e.getMessage());
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
-        } catch (SecurityException e) {
+        } catch (AccessDeniedException | SecurityException e) {
             logger.warn("SecurityException in updateVacation for id {}: {}", id, e.getMessage());
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", e.getMessage()));
         } catch (RuntimeException e) {

@@ -5,6 +5,8 @@ import ModalOverlay from '../../components/ModalOverlay';
 import EditTimeModal from './EditTimeModal';
 import { useTranslation } from '../../context/LanguageContext';
 import { useNotification } from '../../context/NotificationContext';
+import { useAuth } from '../../context/AuthContext';
+import { ACCESS_MANAGE, hasPageAccess } from '../../utils/pageAccess';
 import api from '../../utils/api';
 import { useRefreshOnMutation } from '../../hooks/useRefreshOnMutation';
 import { getUserDisplayName } from '../../utils/userDisplay';
@@ -194,6 +196,10 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
     const todayYmd = formatLocalDateYMD(new Date());
     const { t, language } = useTranslation();
     const { notify } = useNotification();
+    const { currentUser } = useAuth();
+    const canManage = hasPageAccess(currentUser, 'adminDashboard', ACCESS_MANAGE)
+        && (dashboardBasePath !== '/admin/dashboard-neu'
+            || hasPageAccess(currentUser, 'adminDashboardWorkspace', ACCESS_MANAGE));
     const dateLocale = language === 'en' ? 'en-US' : 'de-DE';
     const localizedWeekDayLabels = useMemo(() => ({
         monday: t('daysShort.monday', 'Mo'),
@@ -747,6 +753,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
     }, [employeeSummaries, t]);
 
     const handleApproveVacation = async (id, adminNote = "") => {
+        if (!canManage) return;
         try {
             await api.put(`/api/vacation/${id}`, { approved: true, denied: false, adminNote });
             notify(t('adminDashboard.vacationApprovedMsg', 'Urlaub genehmigt.'), 'success');
@@ -756,6 +763,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
     };
 
     const handleDenyVacation = async (id, adminNote = "") => {
+        if (!canManage) return;
         try {
             await api.put(`/api/vacation/${id}`, { approved: false, denied: true, adminNote });
             notify(t('adminDashboard.vacationDeniedMsg', 'Urlaub abgelehnt.'), 'success');
@@ -765,6 +773,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
     };
 
     const handleApproveCorrection = async (id, comment = '') => {
+        if (!canManage) return;
         try {
             await api.post(`/api/correction/approve/${id}`, null, { params: { comment } });
             notify(`${t('adminDashboard.correctionApprovedMsg', 'Korrektur genehmigt')} #${id}`, 'success');
@@ -774,6 +783,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
     };
 
     const handleDenyCorrection = async (id, comment = '') => {
+        if (!canManage) return;
         try {
             await api.post(`/api/correction/deny/${id}`, null, { params: { comment } });
             notify(`${t('adminDashboard.correctionDeniedMsg', 'Korrektur abgelehnt')} #${id}`, 'success');
@@ -784,6 +794,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
 
     const handleQuickVacationSave = async (event) => {
         event.preventDefault();
+        if (!canManage) return;
         try {
             await api.post('/api/vacation/adminCreate', null, {
                 params: {
@@ -802,6 +813,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
 
     const handleQuickSickSave = async (event) => {
         event.preventDefault();
+        if (!canManage) return;
         try {
             await api.post('/api/sick-leave/report', null, {
                 params: {
@@ -820,11 +832,12 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
     };
 
     const openEditModal = useCallback((targetDateString) => {
+        if (!canManage) return;
         const dayData = employeeSummaries.find((entry) => entry?.date === targetDateString);
         setEditDate(new Date(`${targetDateString}T00:00:00`));
         setEditDayEntries(dayData?.entries || []);
         setEditModalVisible(true);
-    }, [employeeSummaries]);
+    }, [employeeSummaries, canManage]);
 
     const getDecisionNoteKey = useCallback((tab, id) => `${tab}-${id}`, []);
 
@@ -853,7 +866,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
     }, [getRequestAnchorDate, openEditModal]);
 
     const handleRequestDecision = useCallback(async (tab, item, decision) => {
-        if (!item?.id) return;
+        if (!canManage || !item?.id) return;
         const key = getDecisionNoteKey(tab, item.id);
         const note = (decisionNotes[key] || '').trim();
 
@@ -886,7 +899,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
             delete next[key];
             return next;
         });
-    }, [decisionNotes, getDecisionNoteKey, handleApproveCorrection, handleApproveVacation, handleDenyCorrection, handleDenyVacation]);
+    }, [canManage, decisionNotes, getDecisionNoteKey, handleApproveCorrection, handleApproveVacation, handleDenyCorrection, handleDenyVacation]);
 
     const renderRequestList = useCallback((tab, items) => (
         <div className="compact-list vacation-requests-scroll">
@@ -941,6 +954,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
                                 <button
                                     type="button"
                                     className="inline-approve"
+                                    disabled={!canManage}
                                     onClick={() => handleRequestDecision(tab, item, 'approve')}
                                 >
                                     {t('approve', 'Genehmigen')}
@@ -948,6 +962,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
                                 <button
                                     type="button"
                                     className="inline-deny"
+                                    disabled={!canManage}
                                     onClick={() => handleRequestDecision(tab, item, 'deny')}
                                 >
                                     {t('deny', 'Ablehnen')}
@@ -959,10 +974,10 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
             })}
             {items.length === 0 && <p className="empty-state">{t('adminCorrections.noRequestsFound', 'Keine Anträge vorhanden.')}</p>}
         </div>
-    ), [decisionNotes, getDecisionNoteKey, handleOpenRequestDate, handleRequestDecision, handleRequestNoteChange, renderCorrectionChange, t]);
+    ), [canManage, decisionNotes, getDecisionNoteKey, handleOpenRequestDate, handleRequestDecision, handleRequestNoteChange, renderCorrectionChange, t]);
 
     const handleEditSubmit = async (updatedEntriesForDay) => {
-        if (!editDate || !username) return;
+        if (!canManage || !editDate || !username) return;
         const formattedDate = formatLocalDateYMD(editDate);
         try {
             await api.put(`/api/admin/timetracking/editDay/${username}/${formattedDate}`, updatedEntriesForDay);
@@ -1203,6 +1218,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
                                                                     type="button"
                                                                     className="text-link-btn"
                                                                     onClick={() => openEditModal(dateString)}
+                                                                    disabled={!canManage}
                                                                 >
                                                                     {t('adminEmployeeOverview.correctButton', 'Korrigieren')}
                                                                 </button>
@@ -1287,6 +1303,7 @@ const AdminEmployeeOverviewPage = ({ dashboardBasePath = '/admin/dashboard' }) =
                                         <h2>{t('adminEmployeeOverview.calendarTitle', 'Kalender')}</h2>
                                         <p className="card-subtitle">{t('adminEmployeeOverview.calendarSubtitle', 'Urlaub/Krank direkt für diesen Mitarbeiter erfassen.')}</p>
                                         <VacationCalendarAdmin
+                                            canManage={canManage}
                                             vacationRequests={employeeVacations}
                                             companyUsers={users}
                                             focusUsername={username}

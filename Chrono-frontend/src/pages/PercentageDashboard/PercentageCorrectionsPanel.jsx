@@ -3,6 +3,7 @@ import React from "react";
 import PropTypes from "prop-types";
 import { addDays, formatDate, formatTime } from "./percentageDashUtils";
 import { formatRequestAdmin } from "../../utils/correctionActor";
+import { EmployeeHoursTrace } from '../../components/HoursTrace';
 
 const PercentageCorrectionsPanel = ({
                                         t,
@@ -91,6 +92,7 @@ const PercentageCorrectionsPanel = ({
                                                 <p className="admin-comment-field full-width-field"><strong>{t("adminDashboard.adminComment", "Admin-Kommentar")}:</strong> <em>{req.adminComment}</em></p>
                                             )}
                                         </div>
+                                        <EmployeeHoursTrace requestId={req.id} />
                                     </li>
                                 );
                             })}

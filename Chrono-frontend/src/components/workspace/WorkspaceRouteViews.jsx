@@ -1,7 +1,9 @@
 import { Activity, useLayoutEffect, useRef, useState } from 'react';
 import { Route, Routes, useLocation } from 'react-router-dom';
 import AdminWorkspaceModuleShell from '../../pages/AdminDashboard/AdminWorkspaceModuleShell.jsx';
+import { AdminWorkspaceShortcutsProvider } from '../../pages/AdminDashboard/AdminWorkspaceShortcuts.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { hasPageAccess } from '../../utils/pageAccess.js';
 import { useWorkspaceTabs } from './WorkspaceTabsContext.jsx';
 import { WorkspacePaneContext } from './WorkspacePaneContext.jsx';
 import { getWorkspaceIdentity, getWorkspaceScope, isAdminWorkspaceTab, normalizeWorkspaceUrl, resolveWorkspaceRoute, WORKSPACE_TAB_STATE_KEY } from './workspaceRoutes.js';
@@ -68,11 +70,13 @@ export default function WorkspaceRouteViews({ children }) {
 
     if (!identity || !workspace) return <Routes>{children}</Routes>;
 
-    return <WorkspaceRouteCache
-        key={identity}
-        tabs={workspace.allTabs ?? workspace.tabs ?? []}
-        activeTab={workspace.activeTab}
-        location={location}
-        currentUser={currentUser}
-    >{children}</WorkspaceRouteCache>;
+    const tabs = workspace.allTabs ?? workspace.tabs ?? [];
+    const shortcutsEnabled = hasPageAccess(currentUser, 'adminDashboardWorkspace')
+        && (location.pathname === '/admin/dashboard-neu' || tabs.some(isAdminWorkspaceTab));
+
+    return <AdminWorkspaceShortcutsProvider key={identity} identity={identity} enabled={shortcutsEnabled}>
+        <WorkspaceRouteCache tabs={tabs} activeTab={workspace.activeTab} location={location} currentUser={currentUser}>
+            {children}
+        </WorkspaceRouteCache>
+    </AdminWorkspaceShortcutsProvider>;
 }

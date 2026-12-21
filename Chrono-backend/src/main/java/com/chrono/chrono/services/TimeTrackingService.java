@@ -31,6 +31,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import jakarta.persistence.EntityManager;
@@ -181,9 +182,11 @@ public class TimeTrackingService {
         return null;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public TimeTrackingEntryDTO handlePunch(String username, TimeTrackingEntry.PunchSource source, Long customerId, Long projectId, Long taskId, Integer durationMinutes, String description) {
         User user = loadUserByUsername(username);
+        entities.lock(user, LockModeType.PESSIMISTIC_WRITE);
+        CompanyScope.requireTarget(user);
         Customer customer = null;
         if (customerId != null && RegistrationFeatures.isProjectsEnabled(CompanyScope.companyFor(user))) {
             customer = resolveCustomerForUser(customerId, user);
@@ -424,9 +427,10 @@ public class TimeTrackingService {
         return Math.max(originalMinutes - safeAllocatedMinutes, 0);
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public void autoEndDayForUsersWhoForgotPunchOut(LocalDate date) {
-        List<User> usersToProcess = timeTrackingEntryRepository.findUsersWithLastEntryAsStartOnDate(date);
+        List<User> usersToProcess = timeTrackingEntryRepository.findUsersWithLastEntryAsStartOnDate(date).stream()
+                .sorted(Comparator.comparing(User::getId)).toList();
         LocalDateTime autoEndTime = date.atTime(23, 20); // Feste Zeit 23:20
 
         for (User user : usersToProcess) {
@@ -435,8 +439,13 @@ public class TimeTrackingService {
                 logger.warn("User mit ID {} nicht gefunden beim Auto-End Punch für Datum {}", user.getId(), date);
                 continue;
             }
+            entities.lock(freshUser, LockModeType.PESSIMISTIC_WRITE);
             if (Boolean.TRUE.equals(freshUser.getIsHourly())) {
                 logger.info("Überspringe stündlichen Mitarbeiter {} für AutoPunchOut am {}.", freshUser.getUsername(), date);
+                continue;
+            }
+            if (timeTrackingEntryRepository.findLastEntryByUserAndDate(freshUser, date)
+                    .filter(entry -> entry.getPunchType() == TimeTrackingEntry.PunchType.START).isEmpty()) {
                 continue;
             }
             logger.info("Automatisches Arbeitsende für User '{}' am {} um 23:20 Uhr.", user.getUsername(), date);
@@ -498,6 +507,18 @@ public class TimeTrackingService {
         User effectiveUser = resolveEffectiveUserForBalanceDate(user, date, null);
         WorkScheduleService.ExpectedWorkContext context = workScheduleService.loadExpectedWorkContext(user, date, date);
         return calculateDailySummaryWithExpected(entries, user, effectiveUser, date, approvedVacations, context);
+    }
+
+    record CorrectionDaySummaries(DailyTimeSummaryDTO before, DailyTimeSummaryDTO after) {}
+
+    CorrectionDaySummaries compareCorrectionDay(User user, LocalDate date,
+            List<TimeTrackingEntry> before, List<TimeTrackingEntry> after) {
+        List<VacationRequest> approvedVacations = vacationRequestRepository.findByUserAndApprovedTrue(user);
+        User effectiveUser = resolveEffectiveUserForBalanceDate(user, date, null);
+        WorkScheduleService.ExpectedWorkContext context = workScheduleService.loadExpectedWorkContext(user, date, date);
+        return new CorrectionDaySummaries(
+                calculateDailySummaryWithExpected(before, user, effectiveUser, date, approvedVacations, context, null),
+                calculateDailySummaryWithExpected(after, user, effectiveUser, date, approvedVacations, context, null));
     }
 
     public List<TimeTrackingEntry> getTimeTrackingEntriesForUserAndDate(User user, LocalDate date) {
@@ -616,6 +637,52 @@ public class TimeTrackingService {
         );
     }
 
+    /** Read-only dashboard projection. History size must not determine the cost of a week/month view. */
+    @Transactional(readOnly = true)
+    public List<TimePeriodSummaryDTO> getDashboardPeriodSummaries(List<User> users, LocalDate start, LocalDate end) {
+        if (start == null || end == null || start.isAfter(end)
+                || ChronoUnit.DAYS.between(start, end) + 1 > MAX_PERIOD_DAYS) {
+            throw new IllegalArgumentException("Der Zeitraum muss aufsteigend sein und darf maximal 366 Tage umfassen.");
+        }
+        if (users.isEmpty()) return Collections.emptyList();
+        List<Long> userIds = users.stream().map(User::getId).distinct().toList();
+        Map<Long, Map<LocalDate, List<TimeTrackingEntry>>> entries = timeTrackingEntryRepository
+                .findDashboardEntries(userIds, start.atStartOfDay(), end.plusDays(1).atStartOfDay()).stream()
+                .collect(Collectors.groupingBy(entry -> entry.getUser().getId(),
+                        Collectors.groupingBy(TimeTrackingEntry::getEntryDate)));
+        Map<Long, Map<LocalDate, String>> notes = new HashMap<>();
+        dailyNoteRepository.findDashboardNotes(userIds, start, end).forEach(note -> notes
+                .computeIfAbsent(note.getUser().getId(), ignored -> new HashMap<>())
+                .put(note.getNoteDate(), note.getContent()));
+        Map<Long, List<VacationRequest>> vacations = vacationRequestRepository
+                .findDashboardApprovedVacations(userIds, start, end).stream()
+                .collect(Collectors.groupingBy(vacation -> vacation.getUser().getId()));
+        LocalDate cutoff = getCurrentBerlinDate();
+        List<TimePeriodSummaryDTO> result = new ArrayList<>();
+        for (User user : users) {
+            Map<LocalDate, User> snapshots = employmentModelHistoryService != null
+                    ? employmentModelHistoryService.resolveUserSnapshotsForRange(user, start, end) : Collections.emptyMap();
+            WorkScheduleService.ExpectedWorkContext context = workScheduleService.loadExpectedWorkContext(user, start, end);
+            Map<LocalDate, List<TimeTrackingEntry>> userEntries = entries.getOrDefault(user.getId(), Collections.emptyMap());
+            Map<LocalDate, String> userNotes = notes.getOrDefault(user.getId(), Collections.emptyMap());
+            List<VacationRequest> userVacations = vacations.getOrDefault(user.getId(), Collections.emptyList());
+            List<DailyTimeSummaryDTO> days = new ArrayList<>();
+            for (LocalDate day = start; !day.isAfter(end); day = day.plusDays(1)) {
+                days.add(calculateDailySummaryWithExpected(userEntries.getOrDefault(day, Collections.emptyList()),
+                        user, snapshots != null ? snapshots.getOrDefault(day, user) : user, day,
+                        userVacations, context, userNotes.get(day)));
+            }
+            List<DailyTimeSummaryDTO> accounted = days.stream().filter(day -> !day.getDate().isAfter(cutoff)).toList();
+            int worked = accounted.stream().mapToInt(DailyTimeSummaryDTO::getWorkedMinutes).sum();
+            int breaks = accounted.stream().mapToInt(DailyTimeSummaryDTO::getBreakMinutes).sum();
+            int expected = accounted.stream().map(DailyTimeSummaryDTO::getExpectedMinutes).filter(Objects::nonNull).mapToInt(Integer::intValue).sum();
+            int difference = accounted.stream().map(DailyTimeSummaryDTO::getDifferenceMinutes).filter(Objects::nonNull).mapToInt(Integer::intValue).sum();
+            result.add(new TimePeriodSummaryDTO(user.getUsername(), start, end, worked, breaks, expected,
+                    difference, user.getTrackingBalanceInMinutes(), days));
+        }
+        return result;
+    }
+
     private List<TimeTrackingEntry> sortEntriesChronologically(List<TimeTrackingEntry> entries) {
         if (entries == null || entries.isEmpty()) {
             return Collections.emptyList();
@@ -661,6 +728,10 @@ public class TimeTrackingService {
     }
 
     private DailyTimeSummaryDTO calculateDailySummaryFromEntries(List<TimeTrackingEntry> entries, User user, LocalDate date) {
+        return calculateDailySummaryFromEntries(entries, user, date, getDailyNoteContent(user, date));
+    }
+
+    private DailyTimeSummaryDTO calculateDailySummaryFromEntries(List<TimeTrackingEntry> entries, User user, LocalDate date, String dailyNoteContent) {
         List<TimeTrackingEntry> orderedEntries = sortEntriesChronologically(entries);
         Duration totalWorkTime = Duration.ZERO;
         Duration totalBreakTime = Duration.ZERO;
@@ -669,7 +740,6 @@ public class TimeTrackingService {
         List<TimeTrackingEntryDTO> entryDTOs = orderedEntries.stream()
                 .map(TimeTrackingEntryDTO::fromEntity)
                 .collect(Collectors.toList());
-        String dailyNoteContent = getDailyNoteContent(user, date);
 
         for (TimeTrackingEntry entry : orderedEntries) {
             if (entry.getPunchType() == TimeTrackingEntry.PunchType.START) {
@@ -732,7 +802,15 @@ public class TimeTrackingService {
             List<VacationRequest> approvedVacations,
             WorkScheduleService.ExpectedWorkContext context
     ) {
-        DailyTimeSummaryDTO summary = calculateDailySummaryFromEntries(entries, displayUser, date);
+        return calculateDailySummaryWithExpected(entries, displayUser, scheduleUser, date, approvedVacations,
+                context, getDailyNoteContent(displayUser, date));
+    }
+
+    private DailyTimeSummaryDTO calculateDailySummaryWithExpected(
+            List<TimeTrackingEntry> entries, User displayUser, User scheduleUser, LocalDate date,
+            List<VacationRequest> approvedVacations, WorkScheduleService.ExpectedWorkContext context, String dailyNoteContent
+    ) {
+        DailyTimeSummaryDTO summary = calculateDailySummaryFromEntries(entries, displayUser, date, dailyNoteContent);
         List<TimeTrackingEntry> safeEntries = entries != null ? entries : Collections.emptyList();
         List<VacationRequest> safeVacations = approvedVacations != null ? approvedVacations : Collections.emptyList();
         boolean hasTrackedEntries = summary.getWorkedMinutes() > 0 || !safeEntries.isEmpty();
@@ -1216,12 +1294,14 @@ public class TimeTrackingService {
         return sum;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public String updateDayTimeEntries(String targetUsername, String dateStr, List<TimeTrackingEntryDTO> updatedEntriesDTO, String adminUsername) {
         User targetUser = loadUserByUsername(targetUsername);
         User performingAdmin = loadUserByUsername(adminUsername);
         LocalDate date = LocalDate.parse(dateStr);
 
+        entities.lock(targetUser, LockModeType.PESSIMISTIC_WRITE);
+        CompanyScope.requireTarget(targetUser);
         boolean isSuperAdmin = performingAdmin.getRoles().stream().anyMatch(r -> r.getRoleName().equals("ROLE_SUPERADMIN"));
         if (!isSuperAdmin && (CompanyScope.companyFor(performingAdmin) == null || targetUser.getCompany() == null || !CompanyScope.companyFor(performingAdmin).getId().equals(targetUser.getCompany().getId()))) {
             throw new SecurityException("Admin " + adminUsername + " ist nicht berechtigt, Benutzer " + targetUsername + " zu bearbeiten.");

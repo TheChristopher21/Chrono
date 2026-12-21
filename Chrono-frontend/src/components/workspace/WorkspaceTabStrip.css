@@ -105,7 +105,7 @@
     display: flex;
     flex: 0 1 230px;
     align-items: center;
-    min-width: 140px;
+    min-width: 164px;
     max-width: 250px;
     min-height: 41px;
     margin-bottom: -1px;
@@ -220,12 +220,21 @@
     box-shadow: var(--workspace-focus-ring);
 }
 
-.workspace-tab-icon {
+.workspace-tab-icon,
+.workspace-launcher-results button > span:first-child,
+.workspace-mobile-trigger > span:first-child {
     display: inline-grid;
-    flex: 0 0 auto;
-    width: 25px;
-    height: 25px;
+    flex: none;
+    box-sizing: border-box;
     place-items: center;
+    padding-inline: 6px;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.workspace-tab-icon {
+    min-width: 27px;
+    height: 27px;
     border: 1px solid rgba(255, 255, 255, 0.16);
     border-radius: 8px;
     color: #ffffff;
@@ -485,10 +494,8 @@
 }
 
 .workspace-launcher-results button > span:first-child {
-    display: inline-grid;
-    flex: 0 0 34px;
+    min-width: 34px;
     height: 34px;
-    place-items: center;
     border: 1px solid transparent;
     border-radius: 9px;
     color: var(--workspace-accent-strong);
@@ -576,7 +583,6 @@
 @media (max-width: 1100px) and (min-width: 769px) {
     .workspace-tab {
         flex-basis: 195px;
-        min-width: 126px;
     }
 
     .workspace-tab.is-pinned {
@@ -645,11 +651,8 @@
     }
 
     .workspace-mobile-trigger > span:first-child {
-        display: inline-grid;
-        flex: 0 0 30px;
-        width: 30px;
+        min-width: 30px;
         height: 30px;
-        place-items: center;
         border-radius: 8px;
         color: #ffffff;
         background: var(--workspace-icon-gradient);

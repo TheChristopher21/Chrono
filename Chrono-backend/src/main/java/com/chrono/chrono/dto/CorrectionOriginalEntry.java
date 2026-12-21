@@ -23,9 +23,13 @@ public class CorrectionOriginalEntry {
     protected CorrectionOriginalEntry() {}
 
     public CorrectionOriginalEntry(TimeTrackingEntry entry) {
-        id = entry.getId();
-        entryTimestamp = entry.getEntryTimestamp();
-        punchType = entry.getPunchType();
+        this(entry.getId(), entry.getEntryTimestamp(), entry.getPunchType());
+    }
+
+    public CorrectionOriginalEntry(Long id, LocalDateTime entryTimestamp, TimeTrackingEntry.PunchType punchType) {
+        this.id = id;
+        this.entryTimestamp = entryTimestamp;
+        this.punchType = punchType;
     }
 
     public Long getId() { return id; }

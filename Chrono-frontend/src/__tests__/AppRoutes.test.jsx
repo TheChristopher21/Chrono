@@ -71,7 +71,7 @@ function renderApp(authValue, initialPath) {
     );
 }
 
-describe('App superadmin dashboard routing', () => {
+describe('App admin dashboard routing', () => {
     const authenticated = (roles, overrides = {}) => ({
         authToken: 'token',
         currentUser: {
@@ -83,7 +83,7 @@ describe('App superadmin dashboard routing', () => {
         isAuthLoading: false,
     });
 
-    it('opens the workspace experience only through the new superadmin route', () => {
+    it('opens the workspace experience through the new company-scoped superadmin route', () => {
         renderApp(authenticated(['ROLE_SUPERADMIN'], { pagePermissions: {}, selectedCompanyId: 20 }), '/admin/dashboard-neu?tab=time');
         expect(screen.getByText('New admin dashboard')).toBeInTheDocument();
         expect(screen.queryByText('Admin dashboard')).not.toBeInTheDocument();
@@ -95,11 +95,22 @@ describe('App superadmin dashboard routing', () => {
         expect(screen.queryByText('New admin dashboard')).not.toBeInTheDocument();
     });
 
-    it.each(['/admin/dashboard-neu', '/admin/dashboard-neu/mitarbeiter/mirjam'])('redirects an admin with explicit page grants from %s to the classic dashboard', (path) => {
+    it.each(['/admin/dashboard-neu', '/admin/dashboard-neu/mitarbeiter/mirjam'])('opens %s for authorized ordinary admins', (path) => {
         renderApp(authenticated(['ROLE_ADMIN']), path);
+        expect(screen.getByText(path.includes('/mitarbeiter/') ? 'Admin employee overview' : 'New admin dashboard')).toBeInTheDocument();
+        expect(screen.queryByText('Admin dashboard')).not.toBeInTheDocument();
+    });
+
+    it.each(['/admin/dashboard-neu', '/admin/dashboard-neu/mitarbeiter/mirjam'])('retains the classic fallback when workspace access to %s is denied', (path) => {
+        renderApp(authenticated(['ROLE_ADMIN'], { pagePermissions: { adminDashboard: 'MANAGE', adminDashboardWorkspace: 'NONE' } }), path);
         expect(screen.getByText('Admin dashboard')).toBeInTheDocument();
         expect(screen.queryByText('New admin dashboard')).not.toBeInTheDocument();
         expect(screen.queryByText('Admin employee overview')).not.toBeInTheDocument();
+    });
+
+    it('opens a direct link for an existing view-only admin without a newly stored grant', () => {
+        renderApp(authenticated(['ROLE_ADMIN'], { pagePermissions: { adminDashboard: 'VIEW' } }), '/admin/dashboard-neu');
+        expect(screen.getByText('New admin dashboard')).toBeInTheDocument();
     });
 
     it.each(['ROLE_USER', 'ROLE_PAYROLL_ADMIN'])('rejects a %s even with both dashboard permissions', (role) => {

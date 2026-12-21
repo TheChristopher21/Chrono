@@ -211,6 +211,7 @@ public class AdminTimeTrackingController {
     public ResponseEntity<?> getAdminPeriodSummaries(
             @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate startDate,
             @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) LocalDate endDate,
+            @RequestParam(required = false) String username,
             Principal principal
     ) {
         User adminUser = userRepository.findByUsername(principal.getName()).orElseThrow();
@@ -231,10 +232,16 @@ public class AdminTimeTrackingController {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", "Admin has no company assigned."));
         }
 
-        List<TimePeriodSummaryDTO> result = usersToList.stream()
-                .map(user -> timeTrackingService.getUserPeriodSummary(user, startDate, endDate))
-                .collect(Collectors.toList());
-        return ResponseEntity.ok(result);
+        if (username != null && !username.isBlank()) {
+            usersToList = usersToList.stream().filter(user -> username.equals(user.getUsername())).toList();
+            if (usersToList.isEmpty()) return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                    .body(Map.of("message", "Die Person ist in dieser Zeitübersicht nicht verfügbar."));
+        }
+        try {
+            return ResponseEntity.ok(timeTrackingService.getDashboardPeriodSummaries(usersToList, startDate, endDate));
+        } catch (IllegalArgumentException error) {
+            return ResponseEntity.badRequest().body(Map.of("message", error.getMessage()));
+        }
     }
 
     @PutMapping("/editDay/{targetUsername}/{date}")

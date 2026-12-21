@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import ConfigurableDashboard from '../ConfigurableDashboard.jsx';
 import api from '../../../utils/api.js';
+import { LanguageContext, LanguageProvider } from '../../../context/LanguageContext.jsx';
 
 vi.mock('../../../utils/api.js', () => ({
     default: {
@@ -81,6 +82,34 @@ describe('ConfigurableDashboard', () => {
         expect(screen.queryByText('Gesperrt')).not.toBeInTheDocument();
         expect(screen.queryByText('CRM')).not.toBeInTheDocument();
         await waitFor(() => expect(screen.getByText('Mit dem Benutzerkonto synchronisiert')).toBeInTheDocument());
+    });
+
+    it('switches the real layout editor and persistence labels between languages while preserving overrides and layout', async () => {
+        const user = userEvent.setup();
+        function TranslatedDashboard() {
+            const { setLanguage } = React.useContext(LanguageContext);
+            return <><button onClick={() => setLanguage('en')}>English</button><button onClick={() => setLanguage('de')}>Deutsch</button>
+                <ConfigurableDashboard context="USER_STANDARD" registry={registry} permissionContext={currentUser}
+                    storageIdentity={currentUser.id} remoteEnabled={false} labels={{ reset: 'My reset action' }} />
+            </>;
+        }
+        render(<LanguageProvider><TranslatedDashboard /></LanguageProvider>);
+        await user.click(screen.getByRole('button', { name: 'English' }));
+        expect(screen.getByText('Saved locally on this device')).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Customize dashboard' }));
+        const editor = screen.getByRole('complementary', { name: 'Dashboard sections' });
+        expect(within(editor).getByText('Show, hide, move and resize sections.')).toBeInTheDocument();
+        expect(within(editor).getByRole('option', { name: 'Full width', selected: true })).toBeInTheDocument();
+        expect(within(editor).getByRole('button', { name: 'Beta: Move up' })).toBeInTheDocument();
+        await user.click(within(editor).getByRole('checkbox', { name: 'Beta' }));
+        expect(screen.queryByTestId('beta-content')).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'My reset action' })).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Deutsch' }));
+        expect(screen.getByRole('complementary', { name: 'Dashboard-Bereiche' })).toBe(editor);
+        expect(screen.getByRole('button', { name: 'Fertig' })).toBeInTheDocument();
+        expect(screen.getByText('Lokal auf diesem Gerät gespeichert')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'My reset action' })).toBeInTheDocument();
+        expect(screen.queryByTestId('beta-content')).not.toBeInTheDocument();
     });
 
     it('supports visibility, size, keyboard order controls and reset', async () => {

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, useLocation, useNavigate } from 'react-router-dom';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import WorkspaceRouteViews from '../WorkspaceRouteViews.jsx';
 import { useWorkspacePaneActive } from '../WorkspacePaneContext.jsx';
 import WorkspacePortal from '../WorkspacePortal.jsx';
@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({ auth: {}, workspace: {} }));
 vi.mock('../../../context/AuthContext.jsx', () => ({ useAuth: () => mocks.auth }));
 vi.mock('../WorkspaceTabsContext.jsx', () => ({ useWorkspaceTabs: () => mocks.workspace }));
 vi.mock('../../../components/Navbar.jsx', () => ({ default: () => null }));
+vi.mock('../../../utils/api.js', () => ({ default: { get: vi.fn().mockResolvedValue({ data: { payload: {}, revision: 0 } }) } }));
 
 let navigate;
 const activeSubscriptions = new Set();
@@ -60,10 +61,12 @@ function renderWorkspace() {
 }
 
 beforeEach(() => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     activeSubscriptions.clear();
     mocks.auth = { authToken: 'token', currentUser: { id: 1, username: 'alice', company: { id: 10 } } };
     mocks.workspace = { allTabs: [pmsA, pmsB, chrono], tabs: [pmsA, pmsB], activeTab: pmsA };
 });
+afterEach(() => vi.restoreAllMocks());
 
 describe('WorkspaceRouteViews', () => {
     it('keeps drafts on each page within one dashboard tab and restores them on return', async () => {

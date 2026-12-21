@@ -28,8 +28,9 @@ import AdminWorkspaceOverview from './AdminWorkspaceOverview';
 import { AdminWorkspaceSidebar, AdminWorkspaceHeader } from './AdminWorkspaceChrome';
 import AdminWorkspaceEmployees from './AdminWorkspaceEmployees';
 import AdminWorkspaceRequests from './AdminWorkspaceRequests';
-import { groupWorkspaceCorrections, isWorkspacePending } from './adminWorkspaceData.js';
+import { groupWorkspaceCorrections, isWorkspacePending, workspaceDepartment } from './adminWorkspaceData.js';
 import './AdminWorkspace.css';
+import { loadWorkspacePrintDays } from './adminWorkspaceLoading';
 
 import {
     getMondayOfWeek,
@@ -47,7 +48,7 @@ import {
 const INBOX_FILTER_STORAGE_KEY = 'adminDashboard_inboxFilters_v1';
 const INBOX_VIEWS_STORAGE_KEY = 'adminDashboard_savedViews_v1';
 const DASHBOARD_TAB_KEYS = ['overview', 'time', 'requests', 'calendar', 'modules'];
-const getWorkspaceTeamKey = (user) => user?.departmentName?.trim() || '__unassigned__';
+const getWorkspaceTeamKey = (user) => workspaceDepartment(user) || '__unassigned__';
 const WORKSPACE_ACTION_STATE_KEY = 'adminDashboardAction';
 // Only presentation actions can travel between dashboard panes; never mutations.
 const WORKSPACE_ACTION_TABS = {
@@ -222,7 +223,8 @@ const AdminDashboard = ({ experience = 'classic' }) => {
         return () => { observer?.disconnect(); window.removeEventListener('resize', measure); };
     }, [isWorkspace, paneActive]);
     const [searchParams] = useSearchParams();
-    const canManageAdminDashboard = hasPageAccess(currentUser, 'adminDashboard', ACCESS_MANAGE);
+    const canManageAdminDashboard = hasPageAccess(currentUser, 'adminDashboard', ACCESS_MANAGE)
+        && (!isWorkspace || hasPageAccess(currentUser, 'adminDashboardWorkspace', ACCESS_MANAGE));
 
     const notifyAdminDashboardReadOnly = useCallback(() => {
         notify(
@@ -274,6 +276,7 @@ const AdminDashboard = ({ experience = 'classic' }) => {
     const [editDayEntries, setEditDayEntries] = useState([]);
 
     const [printUserModalVisible, setPrintUserModalVisible] = useState(false);
+    const [printingUserTimes, setPrintingUserTimes] = useState(false);
     const [printUser, setPrintUser] = useState('');
     const [printUserStartDate, setPrintUserStartDate] = useState(formatLocalDateYMD(new Date()));
     const [printUserEndDate, setPrintUserEndDate] = useState(formatLocalDateYMD(new Date()));
@@ -1415,7 +1418,6 @@ const AdminDashboard = ({ experience = 'classic' }) => {
             workspaceDataReadyRef.current = false;
             setWorkspaceLoading(true);
             const resources = [
-                ['/api/admin/timetracking/all-summaries', setDailySummaries],
                 ['/api/vacation/all', setAllVacations],
                 ['/api/correction/all', setAllCorrections],
                 ['/api/sick-leave/company', setAllSickLeaves],
@@ -1684,10 +1686,10 @@ const AdminDashboard = ({ experience = 'classic' }) => {
         }
     }
 
-    async function handleApproveCorrection(id, comment, { reload = false, throwOnError = false } = {}) {
+    async function handleApproveCorrection(id, comment, { reload = false, throwOnError = false, revision } = {}) {
         if (!ensureDecisionAllowed(throwOnError)) return;
         try {
-            const response = await api.post(`/api/correction/approve/${id}`, null, { params: { comment } });
+            const response = await api.post(`/api/correction/approve/${id}`, null, { params: { comment, ...(revision ? { revision } : {}) } });
             // The API also returns HTTP 200 when another admin already decided.
             // Refresh that decision instead of acknowledging an approval that did not happen.
             if (response.data?.denied === true || response.data?.approved === false) {
@@ -1797,9 +1799,12 @@ const AdminDashboard = ({ experience = 'classic' }) => {
         return height;
     };
     async function handlePrintUserTimesPeriodSubmit() {
-        if (!printUser || !printUserStartDate || !printUserEndDate) return;
+        if (printingUserTimes || !printUser || !printUserStartDate || !printUserEndDate) return;
+        setPrintingUserTimes(true);
+        try {
 
-        const userSummariesForPrint = dailySummaries.filter(summary =>
+        const reportDays = isWorkspace ? await loadWorkspacePrintDays(api, printUser, printUserStartDate, printUserEndDate) : dailySummaries;
+        const userSummariesForPrint = reportDays.filter(summary =>
             summary.username === printUser &&
             summary.date >= printUserStartDate &&
             summary.date <= printUserEndDate
@@ -1886,7 +1891,7 @@ const AdminDashboard = ({ experience = 'classic' }) => {
             doc.setFontSize(14);
             doc.setFont("helvetica", "bold");
             doc.setTextColor(44, 62, 80);
-            doc.text(formatDateWithWeekday(new Date(dayData.date)), pageMargin + 5, yPos + 7);
+            doc.text(formatDateWithWeekday(new Date(dayData.date), isWorkspace ? t('calendarLocale', 'de-DE') : undefined), pageMargin + 5, yPos + 7);
             yPos += 10;
 
             const bodyYStart = yPos;
@@ -1939,6 +1944,11 @@ const AdminDashboard = ({ experience = 'classic' }) => {
 
         doc.save(`Zeitenbericht_${printUser}_${printUserStartDate}_bis_${printUserEndDate}.pdf`);
         setPrintUserModalVisible(false);
+        } catch (error) {
+            notify(t('adminWorkspace.printLoadFailed', 'Der Zeitbericht konnte nicht vollständig geladen werden. Bitte Zeitraum prüfen und erneut versuchen.'), 'error');
+        } finally {
+            setPrintingUserTimes(false);
+        }
     }
 
     const workspaceTeams = useMemo(() => [...new Set(users.filter(user => user?.username).map(getWorkspaceTeamKey))]
@@ -2009,7 +2019,7 @@ const AdminDashboard = ({ experience = 'classic' }) => {
                     onCreateVacation={() => handleWorkspaceCalendarAction('createVacation')}
                     onPrint={handlePrintTimesFromHeader} onCommand={() => setPaletteOpen(true)}
                     context={activeMainTab !== 'overview' ? <div className="aw-context-row">
-                        <span>{formatDateWithWeekday(new Date())}</span>
+                        <span>{formatDateWithWeekday(new Date(), t('calendarLocale', 'de-DE'))}</span>
                         <label>{t('adminWorkspace.team', 'Team')} <select value={workspaceTeam} onChange={event => handleWorkspaceTeamChange(event.target.value)}>
                             <option value="">{t('adminWorkspace.allTeams', 'Alle Teams')}</option>
                             {workspaceTeams.map(team => <option key={team.value} value={team.value}>{team.label}</option>)}
@@ -2196,6 +2206,8 @@ const AdminDashboard = ({ experience = 'classic' }) => {
                                     <div className="team-overview-content">
                                         <section className="team-overview-main">
                                             <AdminWeekSection
+                                                canManage={canManageAdminDashboard && (!isWorkspace || (!workspaceLoadError && !workspaceLoading))}
+                                                isWorkspace={isWorkspace}
                                                 key={isWorkspace ? workspaceTeam : undefined}
                                                 ref={isWorkspace ? attachWorkspaceWeek : weekSectionRef}
                                                 t={t}
@@ -2231,12 +2243,14 @@ const AdminDashboard = ({ experience = 'classic' }) => {
                     <section className={`dashboard-tab-panel ${activeMainTab === 'requests' ? 'is-active' : ''}`}>
                         {isWorkspace ? <AdminWorkspaceRequests
                             t={t} currentUser={currentUser} users={workspaceUsers}
+                            active={activeMainTab === 'requests'}
                             allVacations={workspaceVacations} allCorrections={workspaceCorrections} allSickLeaves={workspaceSickLeaves}
                             loading={workspaceLoading} loadError={workspaceLoadError}
                             onRetry={handleDataReloadNeeded}
+                            onReload={handleDataReloadNeeded}
                             onApproveVacation={(id, note) => handleApproveVacation(id, note, { reload: false, throwOnError: true })}
                             onDenyVacation={(id, note) => handleDenyVacation(id, note, { reload: false, throwOnError: true })}
-                            onApproveCorrection={(id, note) => handleApproveCorrection(id, note, { reload: false, throwOnError: true })}
+                            onApproveCorrection={(id, note, revision) => handleApproveCorrection(id, note, { reload: false, throwOnError: true, revision })}
                             onDenyCorrection={(id, note) => handleDenyCorrection(id, note, { reload: false, throwOnError: true })}
                             onOpenEmployee={handleOpenUserOverview} onOpenInTimeReview={handleOpenRequestInTimeReview}
                             vacationOpenSignal={vacationOpenSignal} correctionOpenSignal={correctionOpenSignal}
@@ -2328,6 +2342,7 @@ const AdminDashboard = ({ experience = 'classic' }) => {
                                                 <p>{t('adminDashboard.calendarPanelSubtitle', 'Detailansicht für Urlaub, Krankheit und geplante Abwesenheiten.')}</p>
                                             </div>
                                             <VacationCalendarAdmin
+                                                canManage={canManageAdminDashboard && (!isWorkspace || (!workspaceLoadError && !workspaceLoading))}
                                                 ref={isWorkspace ? attachWorkspaceCalendar : undefined}
                                                 vacationRequests={(isWorkspace ? workspaceVacations : allVacations).filter(v => v.approved)}
                                                 companyUsers={isWorkspace ? workspaceUsers : users}
@@ -2355,6 +2370,7 @@ const AdminDashboard = ({ experience = 'classic' }) => {
                                 component: (
                                     <AccessiblePagesPanel
                                         context="admin"
+                                        reorderable={isWorkspace && activeMainTab === 'modules'}
                                         title={t('adminDashboard.modulesTitle', 'Freigegebene Admin-Seiten')}
                                         subtitle={t('adminDashboard.modulesSubtitle', 'Kompakter Zugriff auf die Module, die für diesen Benutzer freigegeben sind.')}
                                     />
@@ -2409,6 +2425,7 @@ const AdminDashboard = ({ experience = 'classic' }) => {
                 users={users}
             />
             <PrintUserTimesModal
+                printing={printingUserTimes}
                 printUserModalVisible={printUserModalVisible}
                 printUser={printUser}
                 availableUsers={users}

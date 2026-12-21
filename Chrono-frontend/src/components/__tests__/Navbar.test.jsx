@@ -75,7 +75,15 @@ describe('Navbar', () => {
         expect(screen.getByRole('link', { name: /Zum Dashboard/i })).toHaveAttribute('href', '/admin/dashboard');
     });
 
-    it.each(['ROLE_ADMIN', 'ROLE_USER'])('hides the new dashboard from %s even with an explicit grant', async (role) => {
+    it('offers authorized ordinary admins the new dashboard and keeps the classic link', async () => {
+        renderNavbar({ authToken: 'token', logout: vi.fn(), currentUser: { username: 'Admin', roles: ['ROLE_ADMIN'],
+            pagePermissions: { adminDashboard: 'VIEW' } } }, '/admin/dashboard');
+        await userEvent.click(screen.getByRole('button', { name: /Plattform/i }));
+        expect(screen.getByRole('link', { name: 'Neues Dashboard' })).toHaveAttribute('href', '/admin/dashboard-neu');
+        expect(screen.getByRole('link', { name: /Zum Dashboard/i })).toHaveAttribute('href', '/admin/dashboard');
+    });
+
+    it.each(['ROLE_USER', 'ROLE_PAYROLL_ADMIN'])('hides the new dashboard from %s even with an explicit grant', async (role) => {
         renderNavbar({
             authToken: 'token', logout: vi.fn(),
             currentUser: { username: 'Restricted', roles: [role], pagePermissions: { adminDashboard: 'VIEW', adminDashboardWorkspace: 'MANAGE' } },
@@ -90,7 +98,7 @@ describe('Navbar', () => {
             currentUser: { username: 'Reception', roles: ['ROLE_ADMIN'], companyFeatureKeys: ['pms'],
                 pagePermissions: { adminDashboard: 'VIEW', pms: 'MANAGE' } },
         }, '/pms?section=guests');
-        expect(screen.getByRole('link', { name: 'Zu Chrono wechseln' })).toHaveAttribute('href', '/admin/dashboard');
+        expect(screen.getByRole('link', { name: 'Zu Chrono wechseln' })).toHaveAttribute('href', '/admin/dashboard-neu');
         expect(screen.queryByRole('link', { name: 'Arbeitszeit-Rechner' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: /Plattform/i })).not.toBeInTheDocument();
         await userEvent.click(screen.getByRole('button', { name: /PMS-Bereiche/i }));

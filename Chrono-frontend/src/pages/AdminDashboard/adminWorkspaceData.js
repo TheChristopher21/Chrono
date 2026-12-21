@@ -1,5 +1,13 @@
 import { isHourlyEmploymentModel } from './adminDashboardUtils';
 
+// UserDTO uses department; accept the older UI shape without losing its team.
+export function workspaceDepartment(user) {
+    for (const value of [user?.department, user?.departmentName]) {
+        if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return '';
+}
+
 export const isWorkspacePending = (request) => Boolean(request && !request.approved && !request.denied);
 
 export function workspaceDate(value) {

@@ -11,9 +11,11 @@ const mocks = vi.hoisted(() => ({
     api: { get: vi.fn(), post: vi.fn() },
     notify: vi.fn(),
     t: (_key, fallback) => fallback ?? _key,
+    user: { roles: ['ROLE_ADMIN'], pagePermissions: { adminDashboard: 'MANAGE' } },
 }));
 
 vi.mock('../../../utils/api', () => ({ default: mocks.api }));
+vi.mock('../../../context/AuthContext', () => ({ useAuth: () => ({ currentUser: mocks.user }) }));
 vi.mock('../../../context/LanguageContext', () => ({
     useTranslation: () => ({ t: mocks.t, language: 'de' }),
 }));
@@ -23,12 +25,13 @@ vi.mock('../../../context/NotificationContext', () => ({
 vi.mock('../../../components/Navbar', () => ({ default: () => null }));
 vi.mock('../EditTimeModal', () => ({ default: () => null }));
 vi.mock('../../../components/VacationCalendarAdmin', () => ({
-    default: ({ vacationRequests, focusUsername, onReloadVacations }) => {
+    default: ({ vacationRequests, focusUsername, onReloadVacations, canManage }) => {
         const [month, setMonth] = useState('September');
         const [draft, setDraft] = useState('');
         const [refreshed, setRefreshed] = useState(false);
         return (
             <section data-testid="vacation-calendar" aria-label={`Kalender für ${focusUsername}`}>
+                <output data-testid="calendar-can-manage">{String(canManage)}</output>
                 <button onClick={() => setMonth('Oktober')}>Nächster Kalendermonat</button>
                 <span>{month}</span>
                 <input aria-label="Offener Urlaubsentwurf" value={draft} onChange={(event) => setDraft(event.target.value)} />
@@ -50,15 +53,16 @@ const deferred = () => {
     return { promise, resolve };
 };
 const requestsFor = (path) => mocks.api.get.mock.calls.filter(([url]) => url === path);
-const renderOverview = () => render(
+const renderOverview = (dashboardBasePath = '/admin/dashboard') => render(
     <MemoryRouter initialEntries={['/admin/dashboard/mitarbeiter/Mirjam']}>
         <Routes>
-            <Route path="/admin/dashboard/mitarbeiter/:username" element={<AdminEmployeeOverviewPage />} />
+            <Route path="/admin/dashboard/mitarbeiter/:username" element={<AdminEmployeeOverviewPage dashboardBasePath={dashboardBasePath} />} />
         </Routes>
     </MemoryRouter>,
 );
 
 beforeEach(() => {
+    mocks.user = { roles: ['ROLE_ADMIN'], pagePermissions: { adminDashboard: 'MANAGE' } };
     resetDataRefreshCoordinator();
     mocks.notify.mockReset();
     mocks.api.get.mockReset().mockImplementation((url) => {
@@ -176,6 +180,20 @@ describe('employee overview background reconciliation', () => {
         await act(async () => refresh.resolve({ data: [vacation(20)] }));
         expect(screen.getByTestId('calendar-entries')).toHaveTextContent('20');
         expect(requestsFor('/api/vacation/all')).toHaveLength(2);
+    });
+
+    it('keeps the new employee profile read-only when only the classic dashboard allows management', async () => {
+        mocks.user = { roles: ['ROLE_ADMIN'], pagePermissions: { adminDashboard: 'MANAGE', adminDashboardWorkspace: 'VIEW' } };
+        const initialImplementation = mocks.api.get.getMockImplementation();
+        mocks.api.post.mockReset();
+        mocks.api.get.mockImplementation((url, config) => url === '/api/vacation/all'
+            ? Promise.resolve({ data: [{ ...vacation(55), approved: false }] }) : initialImplementation(url, config));
+        renderOverview('/admin/dashboard-neu');
+        const approve = await screen.findByRole('button', { name: 'Genehmigen' });
+        expect(approve).toBeDisabled();
+        expect(screen.getByTestId('calendar-can-manage')).toHaveTextContent('false');
+        fireEvent.click(approve);
+        expect(mocks.api.post).not.toHaveBeenCalled();
     });
 
     it('approves a grouped correction day with only one write', async () => {

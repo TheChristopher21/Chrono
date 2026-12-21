@@ -7,7 +7,7 @@ import { AdminWorkspaceIcon } from './AdminWorkspaceChrome';
 import { originalDayText, originalTimeHeading } from './correctionOriginalTime';
 import './AdminWorkspaceOverview.css';
 import {
-    groupWorkspaceCorrections, isWorkspacePending, workspaceAbsences, workspaceBalances, workspaceDate,
+    groupWorkspaceCorrections, isWorkspacePending, workspaceAbsences, workspaceBalances, workspaceDate, workspaceDepartment,
 } from './adminWorkspaceData';
 
 const EMPTY = [];
@@ -24,7 +24,7 @@ const displayDate = value => {
 };
 const periodLabel = (start, end) => workspaceDate(start) === workspaceDate(end || start)
     ? displayDate(start) : `${displayDate(start)} – ${displayDate(end)}`;
-const teamOf = user => String(user?.departmentName || '').trim();
+const teamOf = workspaceDepartment;
 // Compare civil dates in UTC so age/order do not change at a daylight-saving boundary.
 const daysBetween = (start, end) => Math.round((Date.parse(`${end}T00:00:00Z`) - Date.parse(`${start}T00:00:00Z`)) / 86400000);
 const affectedDate = row => workspaceDate(row.dateIso);
@@ -106,7 +106,7 @@ export default function AdminWorkspaceOverview({
     const [feedback, setFeedback] = useState('');
     const preferencesKey = `chrono:admin-workspace-overview:v1:${currentUser?.companyId || currentUser?.company?.id || ''}:${currentUser?.username || 'anonymous'}`;
     const [preferences, setPreferences] = useState(() => readPreferences(preferencesKey));
-    const canManage = hasPageAccess(currentUser, 'adminDashboard', ACCESS_MANAGE);
+    const canManage = hasPageAccess(currentUser, 'adminDashboardWorkspace', ACCESS_MANAGE);
     const decisionsDisabled = !canManage || loading || initialLoading || Boolean(loadError) || Boolean(savingKey);
     const dataUnknown = initialLoading || Boolean(loadError);
     const today = new Date();
