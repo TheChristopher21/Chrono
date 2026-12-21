@@ -84,8 +84,8 @@ public class PayslipController {
         requirePayrollAccess(requester, target);
         try {
             if (usesRecordedHoursPayout(target, payoutOvertime, recordedPayoutAmount)) {
-                validateRecordedHoursPayoutRequest(target, payoutOvertime, rollingHourly, hoursOnly, null);
-                return ResponseEntity.ok(payrollReviewService.reviewRecordedHoursPayout(target, start, end, payoutDate, recordedPayoutAmount));
+                validateRecordedHoursPayoutRequest(target, payoutOvertime, rollingHourly, hoursOnly, null, recordedPayoutAmount);
+                return ResponseEntity.ok(payrollReviewService.reviewRecordedHoursPayout(target, start, end, payoutDate));
             }
             if (hoursOnly) {
                 validateHoursClosingRequest(rollingHourly, payoutDate, payoutOvertime, null);
@@ -137,8 +137,8 @@ public class PayslipController {
         User target = requireTargetUser(userId);
         requirePayrollAccess(requester, target);
         if (usesRecordedHoursPayout(target, payoutOvertime, recordedPayoutAmount)) {
-            validateRecordedHoursPayoutRequest(target, payoutOvertime, rollingHourly, hoursOnly, overtimeHours);
-            return ResponseEntity.ok(new PayslipDTO(payrollService.generateRecordedHoursPayout(userId, start, end, payoutDate, recordedPayoutAmount)));
+            validateRecordedHoursPayoutRequest(target, payoutOvertime, rollingHourly, hoursOnly, overtimeHours, recordedPayoutAmount);
+            return ResponseEntity.ok(new PayslipDTO(payrollService.generateRecordedHoursPayout(userId, start, end, payoutDate)));
         }
         if (hoursOnly) {
             validateHoursClosingRequest(rollingHourly, payoutDate, payoutOvertime, overtimeHours);
@@ -155,9 +155,12 @@ public class PayslipController {
     }
 
     private static void validateRecordedHoursPayoutRequest(User target, boolean payoutOvertime, boolean rollingHourly,
-            boolean hoursOnly, Double overtimeHours) {
+            boolean hoursOnly, Double overtimeHours, BigDecimal amount) {
+        if (amount != null) {
+            throw new IllegalArgumentException("Bitte die Seite neu laden. Chrono berechnet die Stundenauszahlung aus Arbeitszeit und Bruttostundenlohn.");
+        }
         if (!payoutOvertime || !Boolean.TRUE.equals(target.getIsHourly()) || rollingHourly || hoursOnly || overtimeHours != null) {
-            throw new IllegalArgumentException("Für die Stundenauszahlung den Arbeitszeitraum, das Auszahlungsdatum und den bestätigten Betrag angeben.");
+            throw new IllegalArgumentException("Für die Stundenauszahlung Arbeitszeitraum und Auszahlungsdatum angeben.");
         }
     }
 

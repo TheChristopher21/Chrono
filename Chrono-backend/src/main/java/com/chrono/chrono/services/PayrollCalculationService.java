@@ -9,6 +9,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
 import java.time.*;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.temporal.TemporalAdjusters;
 import java.util.*;
 
@@ -112,10 +113,14 @@ public class PayrollCalculationService {
     }
 
     record HoursClosing(LocalDate start, LocalDate end, int minutes, List<WorkPunch> punches,
-            @JsonInclude(JsonInclude.Include.NON_NULL) RecordedPayout recordedPayout) {}
+            @JsonInclude(JsonInclude.Include.NON_NULL) RecordedPayout recordedPayout) {
+        HoursClosing withRecordedPayout(RecordedPayout payout) {
+            return new HoursClosing(start, end, minutes, punches, payout);
+        }
+    }
     record WorkPunch(Long id, LocalDateTime timestamp, TimeTrackingEntry.PunchType type) {}
 
-    HoursClosing calculateHoursClosing(User user, LocalDate start, LocalDate end, RecordedPayout recordedPayout) {
+    HoursClosing calculateHoursClosing(User user, LocalDate start, LocalDate end) {
         PayrollReviewService.validatePeriod(start, end);
         LocalDate today = payrollToday();
         if (end.isAfter(today)) throw new IllegalStateException("Arbeitstage in der Zukunft können nicht abgeschlossen werden.");
@@ -169,16 +174,27 @@ public class PayrollCalculationService {
             }
         }
         if (minutes == 0) throw new IllegalStateException("Im gewählten Zeitraum sind keine offenen, ausgestempelten Arbeitsstunden vorhanden.");
-        return new HoursClosing(start, end, minutes, List.copyOf(punches), recordedPayout);
+        return new HoursClosing(start, end, minutes, List.copyOf(punches), null);
     }
 
-    static RecordedPayout recordedHoursPayout(User user, LocalDate workEnd, LocalDate payoutDate, BigDecimal amount) {
-        if (payoutDate == null || workEnd == null || payoutDate.isBefore(workEnd)) {
+    HoursClosing calculateRecordedHoursPayout(User user, LocalDate start, LocalDate end, LocalDate payoutDate) {
+        if (payoutDate != null && end != null && payoutDate.isBefore(end)) {
             throw new IllegalArgumentException("Das Auszahlungsdatum muss am oder nach dem letzten Arbeitstag liegen.");
         }
+        Double configuredRate = user.getHourlyRate();
+        if (configuredRate == null || !Double.isFinite(configuredRate) || configuredRate <= 0.0) {
+            throw new IllegalStateException("Bitte einen positiven Bruttostundenlohn in den Mitarbeitendendaten hinterlegen.");
+        }
+        var closing = calculateHoursClosing(user, start, end);
+        var rate = BigDecimal.valueOf(configuredRate).stripTrailingZeros();
+        var amount = rate.multiply(BigDecimal.valueOf(closing.minutes())).divide(BigDecimal.valueOf(60), 2, RoundingMode.HALF_UP);
+        return closing.withRecordedPayout(recordedPayout(user, payoutDate, amount, rate));
+    }
+
+    private static RecordedPayout recordedPayout(User user, LocalDate payoutDate, BigDecimal amount, BigDecimal rate) {
         if (amount == null || amount.signum() <= 0 || amount.compareTo(new BigDecimal("9999999999999.99")) > 0
                 || amount.stripTrailingZeros().scale() > 2) {
-            throw new IllegalArgumentException("Bitte einen positiven bestätigten Auszahlungsbetrag mit höchstens zwei Nachkommastellen eingeben.");
+            throw new IllegalStateException("Der Auszahlungsbetrag muss positiv sein und in den zulässigen Wertebereich passen.");
         }
         String country = Objects.toString(user.getCountry(), "");
         String currency = switch (country.toUpperCase(Locale.ROOT)) {
@@ -186,7 +202,7 @@ public class PayrollCalculationService {
             case "DE" -> "EUR";
             default -> throw new IllegalArgumentException("Für die Auszahlung bitte das Abrechnungsland in den Mitarbeitendendaten hinterlegen.");
         };
-        return new RecordedPayout(payoutDate, amount.setScale(2), currency);
+        return new RecordedPayout(payoutDate, amount.setScale(2), currency, rate);
     }
 
     private HoursClosing readHoursClosing(Payslip slip) {
@@ -223,19 +239,32 @@ public class PayrollCalculationService {
                 || slip.getNetSalary() != 0.0 || slip.getEmployerContributions() != 0.0) {
             throw new IllegalStateException("Der Entwurf ist kein gültiger Stundenabschluss.");
         }
-        RecordedPayout recorded = null;
+        var user = slip.getUser();
+        var start = slip.getWorkPeriodStart();
+        var end = slip.getWorkPeriodEnd();
+        HoursClosing current;
         if (slip.isRecordedHoursPayout()) {
-            recorded = recordedHoursPayout(slip.getUser(), slip.getWorkPeriodEnd(), slip.getPayoutDate(), slip.getRecordedPayoutAmount());
-            if (!Objects.equals(slip.getCurrency(), recorded.currency())) {
-                throw new IllegalStateException("Die hinterlegte Währung stimmt mit dem Auszahlungsbeleg nicht überein.");
+            var payoutDate = slip.getPayoutDate();
+            if (payoutDate == null || payoutDate.isBefore(end)) {
+                throw new IllegalStateException("Das Auszahlungsdatum muss am oder nach dem letzten Arbeitstag liegen.");
             }
-        } else if (slip.getPayoutDate() != null) {
-            throw new IllegalStateException("Ein Stundenabschluss hat kein Auszahlungsdatum.");
+            var saved = readHoursClosing(slip).recordedPayout();
+            if (saved == null) throw new IllegalStateException("Die gesicherten Auszahlungsangaben fehlen.");
+            current = saved.hourlyRate() == null
+                    ? calculateHoursClosing(user, start, end).withRecordedPayout(recordedPayout(user, payoutDate, slip.getRecordedPayoutAmount(), null))
+                    : calculateRecordedHoursPayout(user, start, end, payoutDate);
+            var recorded = current.recordedPayout();
+            if (!Objects.equals(slip.getCurrency(), recorded.currency())
+                    || slip.getRecordedPayoutAmount().compareTo(recorded.amount()) != 0) {
+                throw new IllegalStateException("Stundenlohn, Zeitdaten oder Auszahlungsangaben haben sich geändert. Bitte den Entwurf neu erstellen.");
+            }
+        } else {
+            if (slip.getPayoutDate() != null) throw new IllegalStateException("Ein Stundenabschluss hat kein Auszahlungsdatum.");
+            current = calculateHoursClosing(user, start, end);
         }
-        var current = calculateHoursClosing(slip.getUser(), slip.getWorkPeriodStart(), slip.getWorkPeriodEnd(), recorded);
         if (!Objects.equals(slip.getSettledWorkMinutes(), current.minutes())
                 || !Objects.equals(slip.getCalculationSnapshot(), hoursClosingSnapshot(current))) {
-            throw new IllegalStateException("Zeitdaten oder Auszahlungsangaben haben sich geändert. Bitte den Entwurf neu erstellen.");
+            throw new IllegalStateException("Stundenlohn, Zeitdaten oder Auszahlungsangaben haben sich geändert. Bitte den Entwurf neu erstellen.");
         }
     }
 

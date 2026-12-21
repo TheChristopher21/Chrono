@@ -18,5 +18,6 @@ public record PayrollReviewDTO(Long userId, LocalDate start, LocalDate end,
     }
 
     public record Issue(String code, String severity, String message, LocalDate date, Long payslipId) {}
-    public record RecordedPayout(LocalDate payoutDate, BigDecimal amount, String currency) {}
+    public record RecordedPayout(LocalDate payoutDate, BigDecimal amount, String currency,
+            @JsonInclude(JsonInclude.Include.NON_NULL) BigDecimal hourlyRate) {}
 }

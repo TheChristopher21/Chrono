@@ -21,25 +21,26 @@ export function getPayslipPayoutDate(slip) {
   return !slip.hoursOnly || hasRecordedPayout(slip) ? slip.payoutDate : null;
 }
 
-export function parseRecordedPayoutAmount(value) {
-  const decimal = String(value ?? '').trim().replace(',', '.');
-  return /^\d+(?:\.\d{1,2})?$/.test(decimal) && /[1-9]/.test(decimal) ? decimal : null;
-}
-
 export function formatPayrollMinutes(value) {
   if (!Number.isFinite(value)) return '–';
   const absoluteMinutes = Math.abs(value);
   return `${value < 0 ? '−' : ''}${Math.floor(absoluteMinutes / 60)}:${String(absoluteMinutes % 60).padStart(2, '0')}`;
 }
 
-export function isPayrollRequestValid({ userId, start, end, payoutDate, recordedPayoutAmount }, { rollingHourly, recordedHourlyPayout }) {
-  return Boolean(userId && start && end && start <= end
-    && (!(rollingHourly || recordedHourlyPayout) || payoutDate)
-    && (!recordedHourlyPayout || (payoutDate >= end && parseRecordedPayoutAmount(recordedPayoutAmount))));
+export function isPayrollPeriodValid({ userId, start, end }) {
+  return Boolean(userId && start && end && start <= end);
 }
 
-export function payrollReviewKey({ userId, start, end, recordedHourlyPayout, rollingHourly, payoutDate, recordedPayoutAmount }) {
+export function isPayrollRequestValid(form, { rollingHourly, recordedHourlyPayout, preview = false }) {
+  const { end, payoutDate } = form;
+  const requiresPayoutDate = rollingHourly || (recordedHourlyPayout && !preview);
+  return isPayrollPeriodValid(form)
+    && (!requiresPayoutDate || Boolean(payoutDate))
+    && (!recordedHourlyPayout || !payoutDate || payoutDate >= end);
+}
+
+export function payrollReviewKey({ userId, start, end, recordedHourlyPayout, rollingHourly, payoutDate }) {
   const periodKey = `${userId}:${start}:${end}`;
-  if (recordedHourlyPayout) return `${periodKey}:recorded:${payoutDate}:${recordedPayoutAmount}`;
+  if (recordedHourlyPayout) return `${periodKey}:recorded:${payoutDate ?? ''}`;
   return rollingHourly ? `${periodKey}:hourly:${payoutDate}` : periodKey;
 }

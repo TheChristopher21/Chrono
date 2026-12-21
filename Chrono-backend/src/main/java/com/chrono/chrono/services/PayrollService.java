@@ -2,7 +2,6 @@ package com.chrono.chrono.services;
 
 import com.chrono.chrono.security.CompanyScope;
 import com.chrono.chrono.dto.PayslipDTO;
-import com.chrono.chrono.dto.PayrollReviewDTO.RecordedPayout;
 import com.chrono.chrono.entities.Payslip;
 import com.chrono.chrono.entities.PayslipAudit;
 import com.chrono.chrono.entities.PayComponent;
@@ -24,7 +23,6 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.LocalDate;
-import java.math.BigDecimal;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -106,22 +104,23 @@ public class PayrollService {
     @Transactional
     public Payslip generateHoursClosing(Long userId, LocalDate start, LocalDate end) {
         PayrollReviewService.validatePeriod(start, end);
-        return generateHoursClosing(lockForGeneration(userId), start, end, null);
+        User user = lockForGeneration(userId);
+        return saveHoursClosing(user, calculations.calculateHoursClosing(user, start, end));
     }
 
     @Transactional
-    public Payslip generateRecordedHoursPayout(Long userId, LocalDate start, LocalDate end, LocalDate payoutDate, BigDecimal amount) {
+    public Payslip generateRecordedHoursPayout(Long userId, LocalDate start, LocalDate end, LocalDate payoutDate) {
         PayrollReviewService.validatePeriod(start, end);
+        if (payoutDate == null) throw new IllegalArgumentException("Bitte ein Auszahlungsdatum auswählen.");
         User user = lockForGeneration(userId);
-        var recorded = PayrollCalculationService.recordedHoursPayout(user, end, payoutDate, amount);
-        return generateHoursClosing(user, start, end, recorded);
+        return saveHoursClosing(user, calculations.calculateRecordedHoursPayout(user, start, end, payoutDate));
     }
 
-    private Payslip generateHoursClosing(User user, LocalDate start, LocalDate end, RecordedPayout recorded) {
-        var closing = calculations.calculateHoursClosing(user, start, end, recorded);
-        Payslip slip = newHoursClosing(user, start, end, closing.minutes());
+    private Payslip saveHoursClosing(User user, PayrollCalculationService.HoursClosing closing) {
+        var recorded = closing.recordedPayout();
+        Payslip slip = newHoursClosing(user, closing.start(), closing.end(), closing.minutes());
         approvalGuard.validateWorkPeriodForCreation(slip);
-        calculations.requireUnsettledHours(user, end, closing.minutes());
+        calculations.requireUnsettledHours(user, closing.end(), closing.minutes());
         slip.setCalculationVersion(PayrollCalculationService.HOURS_CLOSING_VERSION);
         slip.setCalculationSnapshot(calculations.hoursClosingSnapshot(closing));
         slip.setPayType("hourly");

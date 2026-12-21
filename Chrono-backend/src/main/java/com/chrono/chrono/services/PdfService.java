@@ -1,6 +1,9 @@
 package com.chrono.chrono.services;
 
 import com.chrono.chrono.entities.Payslip;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.itextpdf.text.*;
 import com.itextpdf.text.pdf.PdfPCell;
 import com.itextpdf.text.pdf.PdfPTable;
@@ -14,10 +17,14 @@ import java.time.LocalDate;
 import com.chrono.chrono.services.VacationService;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 @Service
 public class PdfService {
+    private static final ObjectReader RECORDED_PAYOUT_READER = new ObjectMapper().reader()
+            .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
+
     @Autowired
     private VacationService vacationService;
 
@@ -534,12 +541,13 @@ public class PdfService {
         }
     }
 
-    private static void addHoursStatement(Document doc, Payslip slip, boolean en) throws DocumentException {
+    private static void addHoursStatement(Document doc, Payslip slip, boolean en) throws DocumentException, IOException {
         var user = slip.getUser();
         String employee = (safe(user.getFirstName()) + " " + safe(user.getLastName())).strip();
         if (employee.isEmpty()) employee = safe(user.getUsername());
         String company = user.getCompany() == null ? "" : safe(user.getCompany().getName());
         boolean recordedPayout = slip.isRecordedHoursPayout();
+        BigDecimal hourlyRate = recordedPayout ? recordedHourlyRate(slip) : null;
         String heading = en ? "Hours statement" : "Stundenabschluss";
         if (recordedPayout) {
             heading = en ? "Hourly payout" : "Stundenauszahlung";
@@ -573,16 +581,35 @@ public class PdfService {
             String amount = slip.getRecordedPayoutAmount().setScale(2, RoundingMode.UNNECESSARY).toPlainString();
             details.addCell(cell(en ? "Planned payout date" : "Geplantes Auszahlungsdatum", label, true));
             details.addCell(cell(slip.getPayoutDate().toString(), value, false));
-            details.addCell(cell(en ? "Recorded payout amount" : "Erfasster Auszahlungsbetrag", label, true));
+            String amountLabel = en ? "Recorded payout amount" : "Erfasster Auszahlungsbetrag";
+            if (hourlyRate != null) {
+                String rate = hourlyRate.setScale(Math.max(2, hourlyRate.scale())).toPlainString();
+                details.addCell(cell(en ? "Hourly rate" : "Stundenansatz", label, true));
+                details.addCell(cell(slip.getCurrency() + " " + rate, value, false));
+                amountLabel = en ? "Gross amount" : "Bruttobetrag";
+            }
+            details.addCell(cell(amountLabel, label, true));
             details.addCell(cell(slip.getCurrency() + " " + amount, label, false));
         }
         doc.add(details);
         if (recordedPayout) {
-            Paragraph note = new Paragraph(en ? "The amount and date are recorded for payout outside Chrono."
-                    : "Betrag und Datum wurden für die Auszahlung ausserhalb von Chrono erfasst.", value);
+            String noteText = en ? "The amount and date are recorded for payout outside Chrono."
+                    : "Betrag und Datum wurden für die Auszahlung ausserhalb von Chrono erfasst.";
+            if (hourlyRate != null) {
+                noteText = en ? "This record states the gross amount for external payroll."
+                        : "Der Beleg weist den Bruttobetrag für die externe Abrechnung aus.";
+            }
+            Paragraph note = new Paragraph(noteText, value);
             note.setSpacingBefore(12);
             doc.add(note);
         }
+    }
+
+    private static BigDecimal recordedHourlyRate(Payslip slip) throws IOException {
+        String snapshot = slip.getCalculationSnapshot();
+        if (snapshot == null) return null;
+        var rate = RECORDED_PAYOUT_READER.readTree(snapshot).path("recordedPayout").path("hourlyRate");
+        return rate.isNumber() ? rate.decimalValue() : null;
     }
 
     public String generatePayslipPdf(Payslip ps) {

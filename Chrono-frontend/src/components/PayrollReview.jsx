@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react';
 import api from '../utils/api';
-import { formatPayrollMinutes, isPayrollRequestValid, parseRecordedPayoutAmount, payrollReviewKey } from '../utils/payrollPeriods';
+import { formatPayrollMinutes, isPayrollRequestValid, payrollReviewKey } from '../utils/payrollPeriods';
 
 export default function PayrollReview({
-  userId, start, end, recordedHourlyPayout = false, rollingHourly = false, payoutDate, recordedPayoutAmount, formatCurrency, formatDate, t, onResult,
+  userId, start, end, recordedHourlyPayout = false, rollingHourly = false, payoutDate, formatCurrency, formatDate, t, onResult,
 }) {
-  const key = payrollReviewKey({ userId, start, end, recordedHourlyPayout, rollingHourly, payoutDate, recordedPayoutAmount });
-  const requiresPayout = recordedHourlyPayout || rollingHourly;
-  const amount = parseRecordedPayoutAmount(recordedPayoutAmount);
-  const valid = isPayrollRequestValid({ userId, start, end, payoutDate, recordedPayoutAmount }, { rollingHourly, recordedHourlyPayout });
+  const key = payrollReviewKey({ userId, start, end, recordedHourlyPayout, rollingHourly, payoutDate });
+  const valid = isPayrollRequestValid({ userId, start, end, payoutDate }, { rollingHourly, recordedHourlyPayout, preview: true });
   const [result, setResult] = useState(null);
   useEffect(() => {
     if (!valid) return undefined;
@@ -16,15 +14,18 @@ export default function PayrollReview({
     const params = { userId, start, end };
     if (recordedHourlyPayout) {
       params.payoutOvertime = true;
-      params.payoutDate = payoutDate;
-      params.recordedPayoutAmount = amount;
+      if (payoutDate) params.payoutDate = payoutDate;
     } else if (rollingHourly) {
       params.rollingHourly = true;
       params.payoutDate = payoutDate;
     }
     api.get('/api/payslips/admin/review', { params })
       .then(({ data }) => {
-        if (!Array.isArray(data?.issues) || !Array.isArray(data?.days)) throw new Error('Invalid review');
+        const payout = data?.recordedPayout;
+        if (!Array.isArray(data?.issues) || !Array.isArray(data?.days)
+          || (recordedHourlyPayout && data.ready === true && (payout?.hourlyRate == null || payout.amount == null))) {
+          throw new Error('Invalid review');
+        }
         if (active) { const value={ key, data }; setResult(value); onResult?.(value); }
       })
       .catch((error) => {
@@ -35,11 +36,10 @@ export default function PayrollReview({
         }
       });
     return () => { active = false; };
-  }, [key, valid, userId, start, end, recordedHourlyPayout, rollingHourly, payoutDate, amount, onResult]);
+  }, [key, valid, userId, start, end, recordedHourlyPayout, rollingHourly, payoutDate, onResult]);
 
-  if (requiresPayout && !payoutDate) return <p role="alert">{t('adminPayslips.hourlyPayoutDateRequired', 'Bitte ein Auszahlungsdatum angeben.')}</p>;
-  if (recordedHourlyPayout && end && payoutDate < end) return <p role="alert">{t('adminPayslips.recordedPayoutDateTooEarly', 'Das Auszahlungsdatum muss am oder nach dem letzten Arbeitstag liegen.')}</p>;
-  if (recordedHourlyPayout && !amount) return <p role="alert">{t('adminPayslips.recordedPayoutAmountRequired', 'Bitte einen positiven Auszahlungsbetrag mit bis zu zwei Nachkommastellen angeben.')}</p>;
+  if (rollingHourly && !payoutDate) return <p role="alert">{t('adminPayslips.hourlyPayoutDateRequired', 'Bitte ein Auszahlungsdatum angeben.')}</p>;
+  if (recordedHourlyPayout && end && payoutDate && payoutDate < end) return <p role="alert">{t('adminPayslips.recordedPayoutDateTooEarly', 'Das Auszahlungsdatum muss am oder nach dem letzten Arbeitstag liegen.')}</p>;
   if (!valid) return <p role="alert">{t('payrollReview.choosePeriod', 'Bitte Mitarbeitende und einen gültigen Zeitraum auswählen.')}</p>;
   if (result?.key !== key) return <p role="status">{recordedHourlyPayout
     ? t('adminPayslips.recordedPayoutPreviewLoading', 'Arbeitszeiten und Auszahlung werden geprüft …')
@@ -48,6 +48,7 @@ export default function PayrollReview({
     ? result.message || t('adminPayslips.recordedPayoutPreviewFailed', 'Die Prüfung der Stundenauszahlung ist fehlgeschlagen.')
     : t('payrollReview.failed', 'Die Prüfung konnte nicht geladen werden. Es wird kein geschätzter Nettolohn angezeigt.')}</p>;
   const { data } = result;
+  const recordedPayout = recordedHourlyPayout ? data.recordedPayout : null;
   const title = recordedHourlyPayout ? t('adminPayslips.recordedPayoutPreviewTitle', 'Stundenauszahlung prüfen')
     : t('payrollReview.title', 'Abrechnungsprüfung');
   return <section className="run-preview payroll-review" aria-label={title}>
@@ -61,9 +62,10 @@ export default function PayrollReview({
         <div><dt>{t('payrollReview.difference', 'Differenz im Zeitraum')}</dt><dd>{formatPayrollMinutes(data.differenceMinutes)}</dd></div>
         <div><dt>{t('payrollReview.net', 'Verifizierter Nettolohn')}</dt><dd>{t('payrollReview.notVerified', 'Noch nicht verfügbar')}</dd></div>
       </>}
-      {recordedHourlyPayout && data.recordedPayout && <>
-        <div><dt>{t('payslips.recordedPayoutAmount', 'Erfasste Auszahlung')}</dt><dd>{formatCurrency(data.recordedPayout.amount, data.recordedPayout.currency)}</dd></div>
-        <div><dt>{t('payslips.payoutDate', 'Auszahlungsdatum')}</dt><dd>{formatDate(data.recordedPayout.payoutDate)}</dd></div>
+      {recordedPayout && <>
+        {recordedPayout.hourlyRate != null && <div><dt>{t('adminPayslips.recordedPayoutHourlyRate', 'Hinterlegter Stundenansatz')}</dt><dd>{formatCurrency(recordedPayout.hourlyRate, recordedPayout.currency, { maximumFractionDigits: 20 })}</dd></div>}
+        {recordedPayout.amount != null && <div><dt>{t('adminPayslips.recordedPayoutGross', 'Berechneter Bruttobetrag')}</dt><dd>{formatCurrency(recordedPayout.amount, recordedPayout.currency)}</dd></div>}
+        {recordedPayout.payoutDate && <div><dt>{t('payslips.payoutDate', 'Auszahlungsdatum')}</dt><dd>{formatDate(recordedPayout.payoutDate)}</dd></div>}
       </>}
     </dl>
     {!recordedHourlyPayout && <p className="payroll-review-note">{t('payrollReview.netHint', 'Zeitprüfung und vollständige Stammdaten ersetzen keine validierte Steuer- und Beitragsberechnung. Ein pauschaler Netto-Schätzwert wird deshalb nicht angezeigt.')}</p>}

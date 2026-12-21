@@ -51,6 +51,7 @@ class PdfPayrollSnapshotTest {
         slip.setSettledWorkMinutes(1014);
         slip.setPayoutDate(LocalDate.of(2026, 4, 3));
         slip.setRecordedPayoutAmount(new BigDecimal("123.1"));
+        slip.setCalculationSnapshot("{\"recordedPayout\":{\"amount\":123.1,\"currency\":\"CHF\",\"date\":\"2026-04-03\"}}");
 
         for (String lang : List.of("de", "en")) {
             byte[] pdf = new PdfService().generatePayslipPdfBytes(slip, lang);
@@ -61,10 +62,41 @@ class PdfPayrollSnapshotTest {
             boolean en = "en".equals(lang);
             for (String expected : List.of(en ? "Hourly payout" : "Stundenauszahlung",
                     en ? "Planned payout date" : "Geplantes Auszahlungsdatum", "2026-04-03", "CHF 123.10",
+                    en ? "Recorded payout amount" : "Erfasster Auszahlungsbetrag",
                     en ? "payout outside Chrono" : "Auszahlung ausserhalb von Chrono")) {
                 assertTrue(text.contains(expected), expected);
             }
-            for (String unexpected : List.of("Gross salary", "Bruttolohn", "Withholding tax", "Quellensteuer", "EUR")) {
+            for (String unexpected : List.of("Gross salary", "Bruttolohn", "Gross amount", "Bruttobetrag", "Hourly rate", "Stundenansatz",
+                    "Withholding tax", "Quellensteuer", "EUR")) {
+                assertFalse(text.contains(unexpected), unexpected);
+            }
+        }
+    }
+
+    @Test void calculatedHourlyPayoutShowsTheSavedRateAndRoundedGrossInBothLanguages() throws Exception {
+        var slip = fixture("CHF");
+        slip.getUser().setHourlyRate(999.0);
+        slip.setSettledWorkMinutes(1014);
+        slip.setPayoutDate(LocalDate.of(2026, 4, 3));
+        slip.setRecordedPayoutAmount(new BigDecimal("361.24"));
+        slip.setCalculationSnapshot("""
+                {"recordedPayout":{"amount":361.24,"currency":"CHF","date":"2026-04-03","hourlyRate":21.375}}
+                """);
+
+        for (String lang : List.of("de", "en")) {
+            byte[] pdf = new PdfService().generatePayslipPdfBytes(slip, lang);
+            assertNotNull(pdf);
+            var reader = new PdfReader(pdf);
+            String text = PdfTextExtractor.getTextFromPage(reader, 1);
+            reader.close();
+            boolean en = "en".equals(lang);
+            for (String expected : List.of(en ? "Hourly rate" : "Stundenansatz", "CHF 21.375",
+                    en ? "Gross amount" : "Bruttobetrag", "CHF 361.24",
+                    en ? "Planned payout date" : "Geplantes Auszahlungsdatum", "2026-04-03")) {
+                assertTrue(text.contains(expected), expected);
+            }
+            for (String unexpected : List.of("999", "Recorded payout amount", "Erfasster Auszahlungsbetrag",
+                    "Withholding tax", "Quellensteuer", "Net salary", "Nettolohn")) {
                 assertFalse(text.contains(unexpected), unexpected);
             }
         }

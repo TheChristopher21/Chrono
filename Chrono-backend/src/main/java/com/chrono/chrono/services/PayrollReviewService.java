@@ -10,7 +10,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
-import java.math.BigDecimal;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -48,21 +47,24 @@ public class PayrollReviewService {
 
     @Transactional(readOnly = true)
     public PayrollReviewDTO reviewHoursClosing(User user, LocalDate start, LocalDate end) {
-        return reviewHoursClosing(user, start, end, null);
+        return reviewHoursClosing(user, start, end, false, null);
     }
 
     @Transactional(readOnly = true)
-    public PayrollReviewDTO reviewRecordedHoursPayout(User user, LocalDate start, LocalDate end, LocalDate payoutDate, BigDecimal amount) {
-        return reviewHoursClosing(user, start, end, PayrollCalculationService.recordedHoursPayout(user, end, payoutDate, amount));
+    public PayrollReviewDTO reviewRecordedHoursPayout(User user, LocalDate start, LocalDate end, LocalDate payoutDate) {
+        return reviewHoursClosing(user, start, end, true, payoutDate);
     }
 
-    private PayrollReviewDTO reviewHoursClosing(User user, LocalDate start, LocalDate end, RecordedPayout recorded) {
+    private PayrollReviewDTO reviewHoursClosing(User user, LocalDate start, LocalDate end, boolean forPayout, LocalDate payoutDate) {
         validatePeriod(start, end);
         List<PayrollReviewDTO.Issue> issues = new ArrayList<>();
         int minutes = 0;
+        RecordedPayout recorded = null;
         try {
-            var closing = calculations.calculateHoursClosing(user, start, end, recorded);
+            var closing = forPayout ? calculations.calculateRecordedHoursPayout(user, start, end, payoutDate)
+                    : calculations.calculateHoursClosing(user, start, end);
             minutes = closing.minutes();
+            recorded = closing.recordedPayout();
             calculations.requireUnsettledHours(user, end, minutes);
         } catch (IllegalArgumentException | IllegalStateException | org.springframework.web.server.ResponseStatusException exception) {
             String reason = exception instanceof org.springframework.web.server.ResponseStatusException response

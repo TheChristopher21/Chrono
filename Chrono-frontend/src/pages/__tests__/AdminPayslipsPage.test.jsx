@@ -347,19 +347,12 @@ describe('AdminPayslipsPage', () => {
     });
   });
 
-  it('records the confirmed hourly payout and refreshes the preview when the amount changes', async () => {
+  it('calculates the hourly payout preview automatically before requiring a payout date for creation', async () => {
     const previous = apiMock.get.getMockImplementation();
     let resolveReview;
-    const financialError = 'Für diesen Zeitraum fehlen bestätigte Schweizer Lohnregeln.';
-    apiMock.post.mockRejectedValueOnce({ response: { data: { message: financialError } } });
     apiMock.get.mockImplementation((url, options) => {
       if (url !== '/api/payslips/admin/review') return previous(url, options);
-      if (options.params.recordedPayoutAmount) return new Promise(resolve => { resolveReview = resolve; });
-      return Promise.resolve({ data: {
-        ready: false,
-        days: [],
-        issues: [{ code: 'CALCULATION_BLOCKED', severity: 'BLOCKER', message: 'Bestätigte Lohnregeln fehlen.' }],
-      } });
+      return new Promise(resolve => { resolveReview = resolve; });
     });
     const user = userEvent.setup();
     render(<AdminPayslipsPage />);
@@ -368,55 +361,48 @@ describe('AdminPayslipsPage', () => {
     const wizard = screen.getByRole('region', { name: 'Neue Lohnabrechnung erstellen' });
     const section = within(wizard);
     await user.selectOptions(section.getByLabelText('Mitarbeiter'), '104');
-    fireEvent.change(section.getByLabelText('Startdatum'), { target: { value: '2026-11-20' } });
-    fireEvent.change(section.getByLabelText('Enddatum'), { target: { value: '2026-12-21' } });
-    fireEvent.change(section.getByLabelText('Auszahlung'), { target: { value: '2026-12-24' } });
     const mode = section.getByLabelText('Ueberstunden auszahlen');
     expect(mode).not.toBeChecked();
     expect(section.queryByLabelText('Nur Stunden abschliessen')).not.toBeInTheDocument();
-    await user.click(section.getByRole('button', { name: 'Abrechnung erstellen' }));
-    expect(await section.findByRole('alert')).toHaveTextContent(financialError);
-    await user.click(section.getByRole('button', { name: 'Vorschau berechnen' }));
-    expect(await section.findByText('Bestätigte Lohnregeln fehlen.')).toBeInTheDocument();
-    expect(section.getByRole('button', { name: 'Abrechnung erstellen' })).toBeDisabled();
-
     await user.click(mode);
+    expect(apiMock.get).not.toHaveBeenCalledWith('/api/payslips/admin/review', expect.anything());
+    fireEvent.change(section.getByLabelText('Startdatum'), { target: { value: '2026-11-20' } });
+    fireEvent.change(section.getByLabelText('Enddatum'), { target: { value: '2026-12-21' } });
+
     const payoutDate = section.getByLabelText('Auszahlungsdatum');
-    expect(payoutDate).toHaveValue('2026-12-24');
+    expect(payoutDate).toHaveValue('');
+    expect(payoutDate).toBeRequired();
     expect(section.queryByLabelText('Ueberstunden (Std:Min.)')).not.toBeInTheDocument();
-    expect(section.queryByText('Bestätigte Lohnregeln fehlen.')).not.toBeInTheDocument();
-    expect(section.queryByText(financialError)).not.toBeInTheDocument();
-    const amount = section.getByLabelText('Auszahlungsbetrag');
+    expect(section.queryByLabelText('Auszahlungsbetrag')).not.toBeInTheDocument();
     const create = section.getByRole('button', { name: 'Stundenauszahlung erfassen' });
     expect(create).toBeDisabled();
+    const period = { userId: '104', start: '2026-11-20', end: '2026-12-21', payoutOvertime: true };
+    expect(apiMock.get).toHaveBeenLastCalledWith('/api/payslips/admin/review', { params: period });
+    const preview = { ready: true, workedMinutes: 1014, days: [], issues: [] };
+    const recordedPayout = { amount: 361.24, hourlyRate: 21.375, currency: 'CHF' };
+    await act(async () => resolveReview({ data: {
+      ...preview, recordedPayout: { ...recordedPayout, payoutDate: null },
+    } }));
+    const result = within(section.getByRole('region', { name: 'Stundenauszahlung prüfen' }));
+    expect(result.getByText('16:54')).toBeInTheDocument();
+    expect(result.getByText('Hinterlegter Stundenansatz')).toBeInTheDocument();
+    expect(result.getByText(/CHF\s*21[.,]375/)).toBeInTheDocument();
+    expect(result.getByText('Berechneter Bruttobetrag')).toBeInTheDocument();
+    expect(result.getByText(/CHF\s*361[.,]24/)).toBeInTheDocument();
+    expect(result.queryByText('Auszahlungsdatum')).not.toBeInTheDocument();
+    expect(create).toBeDisabled();
+
     fireEvent.change(payoutDate, { target: { value: '2026-12-20' } });
     expect(section.getByRole('alert')).toHaveTextContent('am oder nach dem letzten Arbeitstag');
+    expect(create).toBeDisabled();
     fireEvent.change(payoutDate, { target: { value: '2026-12-24' } });
-    fireEvent.change(amount, { target: { value: '259,753' } });
-    expect(section.getByRole('alert')).toHaveTextContent('positiven Auszahlungsbetrag');
     expect(create).toBeDisabled();
-    fireEvent.change(amount, { target: { value: '259,75' } });
-    const period = { userId: '104', start: '2026-11-20', end: '2026-12-21', payoutOvertime: true, payoutDate: '2026-12-24' };
-    expect(apiMock.get).toHaveBeenLastCalledWith('/api/payslips/admin/review', {
-      params: { ...period, recordedPayoutAmount: '259.75' },
-    });
-    const preview = { ready: true, workedMinutes: 1014, days: [], issues: [] };
-    await act(async () => resolveReview({ data: {
-      ...preview, recordedPayout: { payoutDate: '2026-12-24', amount: 259.75, currency: 'CHF' },
-    } }));
-    expect(section.getByText('16:54')).toBeInTheDocument();
-    expect(section.getByText(/CHF\s*259[.,]75/)).toBeInTheDocument();
-    expect(section.getByText('24.12.2026')).toBeInTheDocument();
-    expect(section.queryByText('Sollzeit laut Zeitübersicht')).not.toBeInTheDocument();
-    expect(create).toBeEnabled();
-
-    fireEvent.change(amount, { target: { value: '260.25' } });
-    expect(create).toBeDisabled();
-    const params = { ...period, recordedPayoutAmount: '260.25' };
+    const params = { ...period, payoutDate: '2026-12-24' };
     expect(apiMock.get).toHaveBeenLastCalledWith('/api/payslips/admin/review', { params });
     await act(async () => resolveReview({ data: {
-      ...preview, recordedPayout: { payoutDate: '2026-12-24', amount: 260.25, currency: 'CHF' },
+      ...preview, recordedPayout: { ...recordedPayout, payoutDate: params.payoutDate },
     } }));
+    expect(section.getByText('24.12.2026')).toBeInTheDocument();
     expect(section.queryByText('Verifizierter Nettolohn')).not.toBeInTheDocument();
     await user.click(create);
     expect(apiMock.post).toHaveBeenLastCalledWith('/api/payslips/generate', null, { params });
