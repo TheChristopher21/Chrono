@@ -7,6 +7,9 @@ export const additionalTranslations = {
     "de": {
         "companyScope": { "superadmin": "Superadmin · Firmenansicht", "choose": "Firma auswählen", "description": "Öffne eine Firma, um ihre Mitarbeitenden, Anträge, Zeiten und Module zu sehen.", "management": "Zur Firmenverwaltung", "search": "Firma suchen", "searchHint": "Name oder Ort", "loadError": "Die Firmen konnten nicht geladen werden.", "companies": "Firmen", "employees": "Mitarbeitende", "inactive": "Inaktiv", "open": "Firma ansehen", "noResults": "Keine Firmen gefunden.", "active": "Aktuelle Firma", "company": "Firma", "change": "Firma wechseln" },
         ...adminWorkspaceTranslations.de,
+        hoursTrace: {
+            previewChanged: 'Die Zeitgrundlage hat sich geändert. Bitte prüfe die aktualisierte Vorschau und bestätige erneut.',
+        },
         "pageCatalog": { "pages": { "adminDashboardWorkspace": { "label": "Neues Dashboard", "description": "Neue Arbeitsübersicht für Zeitprüfung, Anträge und Urlaubsplanung." } } },
         "dashboardLayout": {
             "customize": "Dashboard anpassen",

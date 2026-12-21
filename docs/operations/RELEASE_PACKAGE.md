@@ -21,10 +21,8 @@ production images and creates a deployment ZIP below `release/`. Use
 `-ExportImages` when the target server has no registry access and the images
 must travel inside the ZIP.
 
-The release command also runs the production dependency audit. Any
-unapproved advisory stops the package. The one temporary, browser-only
-React Router exception is documented in `SECURITY_EXCEPTIONS.md` and is
-checked against both the exact package version and the production source.
+The release command requires a successful production dependency audit
+with zero findings.
 
 `-SkipTests` and `-SkipImageBuild` are intended only when the exact source
 state and exact immutable images have already passed those gates. The
