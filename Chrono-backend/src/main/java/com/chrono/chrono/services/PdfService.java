@@ -32,6 +32,11 @@ public class PdfService {
             doc.open();
 
             boolean en = "en".equalsIgnoreCase(lang);
+            if (ps.isHoursOnly()) {
+                addHoursStatement(doc, ps, en);
+                doc.close();
+                return baos.toByteArray();
+            }
             com.chrono.chrono.services.payroll.PayrollTerms savedTerms = null;
             if (ps.getCalculationSnapshot() != null) {
                 var json = new com.fasterxml.jackson.databind.ObjectMapper().findAndRegisterModules();
@@ -526,6 +531,40 @@ public class PdfService {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static void addHoursStatement(Document doc, Payslip slip, boolean en) throws DocumentException {
+        var user = slip.getUser();
+        String employee = (safe(user.getFirstName()) + " " + safe(user.getLastName())).strip();
+        if (employee.isEmpty()) employee = safe(user.getUsername());
+        String company = user.getCompany() == null ? "" : safe(user.getCompany().getName());
+        String heading = en ? "Hours statement" : "Stundenabschluss";
+        doc.addTitle(heading);
+
+        Paragraph title = new Paragraph(heading, FontFactory.getFont(FontFactory.HELVETICA_BOLD, 18));
+        title.setSpacingAfter(16);
+        doc.add(title);
+
+        Font label = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 11);
+        Font value = FontFactory.getFont(FontFactory.HELVETICA, 11);
+        PdfPTable details = new PdfPTable(new float[]{2, 3});
+        details.setWidthPercentage(85);
+        details.setHorizontalAlignment(Element.ALIGN_LEFT);
+        details.addCell(cell(en ? "Company" : "Firma", label, true));
+        details.addCell(cell(company, value, false));
+        details.addCell(cell(en ? "Employee" : "Mitarbeitende Person", label, true));
+        details.addCell(cell(employee, value, false));
+        if (user.getPersonnelNumber() != null && !user.getPersonnelNumber().isBlank()) {
+            details.addCell(cell(en ? "Personnel no." : "Personalnummer", label, true));
+            details.addCell(cell(user.getPersonnelNumber(), value, false));
+        }
+        details.addCell(cell(en ? "Work period" : "Arbeitszeitraum", label, true));
+        details.addCell(cell(slip.effectiveWorkPeriodStart() + " - " + slip.effectiveWorkPeriodEnd(), value, false));
+        int minutes = slip.getSettledWorkMinutes();
+        String hours = String.format(java.util.Locale.ROOT, en ? "%d h %02d min" : "%d Std. %02d Min.", minutes / 60, minutes % 60);
+        details.addCell(cell(en ? "Settled work hours" : "Abgerechnete Arbeitszeit", label, true));
+        details.addCell(cell(hours, label, false));
+        doc.add(details);
     }
 
     public String generatePayslipPdf(Payslip ps) {

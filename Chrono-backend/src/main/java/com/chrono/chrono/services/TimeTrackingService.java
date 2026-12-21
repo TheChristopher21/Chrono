@@ -851,50 +851,14 @@ public class TimeTrackingService {
         LocalDate currentBalanceDate = getCurrentBerlinDate();
         User effectiveUserToday = resolveEffectiveUserForBalanceDate(freshUser, currentBalanceDate, new HashMap<>());
 
-        // ====================== FINALE KORREKTUR FÜR STUNDENLÖHNER ======================
         if (Boolean.TRUE.equals(effectiveUserToday.getIsHourly())) {
-            logger.info("Führe dedizierte Saldo-Neuberechnung für stundenbasierten Mitarbeiter {} durch.", freshUser.getUsername());
-
             List<TimeTrackingEntry> allEntries = timeTrackingEntryRepository.findByUserOrderByEntryTimestampAsc(freshUser);
-
-            if (allEntries.isEmpty()) {
-                freshUser.setTrackingBalanceInMinutes(0);
-                userRepository.save(freshUser);
-                logger.info("Keine Einträge für Stundenlöhner {}, Saldo auf 0 gesetzt.", freshUser.getUsername());
-                return;
-            }
-
-            long totalWorkedMinutes = 0;
-            LocalDateTime punchInTime = null;
-            for (TimeTrackingEntry entry : allEntries) {
-                // KORREKTUR: Enum-Vergleich anstelle von String-Vergleich
-                if (TimeTrackingEntry.PunchType.START.equals(entry.getPunchType()) && punchInTime == null) {
-                    punchInTime = entry.getEntryTimestamp();
-                } else if (TimeTrackingEntry.PunchType.ENDE.equals(entry.getPunchType()) && punchInTime != null) {
-                    Duration duration = Duration.between(punchInTime, entry.getEntryTimestamp());
-                    totalWorkedMinutes += duration.toMinutes();
-                    punchInTime = null;
-                }
-            }
-
-            int paidOvertimeMinutes = approvedPayslipsForBalance(freshUser).stream()
-                    .filter(Payslip::isPayoutOvertime)
-                    .filter(payslip -> isOvertimePayoutRelevantForBalance(
-                            payslip,
-                            freshUser.getEntryDate()
-                    ))
-                    .map(Payslip::getOvertimeHours)
-                    .filter(Objects::nonNull)
-                    .mapToInt(h -> (int) Math.round(h * 60))
-                    .sum();
-            totalWorkedMinutes -= paidOvertimeMinutes;
-
-            freshUser.setTrackingBalanceInMinutes((int) totalWorkedMinutes);
+            int balance = hourlyBalance(freshUser, allEntries, currentBalanceDate, false);
+            freshUser.setTrackingBalanceInMinutes(balance);
             userRepository.save(freshUser);
-            logger.info("Saldo für Stundenlöhner {} auf die Summe der gearbeiteten Zeit aktualisiert: {} Minuten.", freshUser.getUsername(), totalWorkedMinutes);
+            logger.info("Saldo für Stundenlöhner {} aktualisiert: {} Minuten.", freshUser.getUsername(), balance);
             return;
         }
-        // ====================== ENDE DER FINALEN KORREKTUR ======================
 
 
         // Bestehende Logik für prozentuale und festangestellte Mitarbeiter (unverändert)
@@ -993,7 +957,7 @@ public class TimeTrackingService {
                 }
             }
             int paidOvertimeMinutes = approvedPayslipsForBalance(freshUser).stream()
-                    .filter(Payslip::isPayoutOvertime)
+                    .filter(payslip -> payslip.isPayoutOvertime() && !payslip.isHoursOnly())
                     .filter(payslip -> isOvertimePayoutRelevantForBalance(
                             payslip,
                             balancePeriodStart
@@ -1021,6 +985,47 @@ public class TimeTrackingService {
             logger.info("Kein relevanter Zeitraum ({} bis {}) für Saldo-Neuberechnung für {}. Saldo bleibt bei {}.", firstDayToConsider, lastDay, freshUser.getUsername(), freshUser.getTrackingBalanceInMinutes());
         }
         userRepository.save(freshUser);
+    }
+
+    @Transactional(readOnly = true)
+    public int getUnsettledHourlyMinutes(User user, LocalDate cutoff) {
+        User effective = resolveEffectiveUserForBalanceDate(user, cutoff, new HashMap<>());
+        if (!Boolean.TRUE.equals(effective.getIsHourly())) {
+            throw new IllegalStateException("Ein Stundenabschluss setzt ein Stundenlohn-Zeitkonto voraus.");
+        }
+        LocalDate entryDate = user.getEntryDate();
+        List<TimeTrackingEntry> entries = timeTrackingEntryRepository.findByUserOrderByEntryTimestampAsc(user).stream()
+                .takeWhile(entry -> !entry.getEntryDate().isAfter(cutoff))
+                .filter(entry -> entryDate == null || !entry.getEntryDate().isBefore(entryDate))
+                .toList();
+        return hourlyBalance(user, entries, cutoff, true);
+    }
+
+    private int hourlyBalance(User user, List<TimeTrackingEntry> entries, LocalDate cutoff, boolean legacyByCutoff) {
+        long balance = 0;
+        LocalDateTime punchInTime = null;
+        for (TimeTrackingEntry entry : entries) {
+            if (TimeTrackingEntry.PunchType.START.equals(entry.getPunchType()) && punchInTime == null) {
+                punchInTime = entry.getEntryTimestamp();
+            } else if (TimeTrackingEntry.PunchType.ENDE.equals(entry.getPunchType()) && punchInTime != null) {
+                balance += Duration.between(punchInTime, entry.getEntryTimestamp()).toMinutes();
+                punchInTime = null;
+            }
+        }
+
+        LocalDate accountStart = user.getEntryDate();
+        for (Payslip slip : approvedPayslipsForBalance(user)) {
+            if (slip.isHoursOnly()) {
+                LocalDate workEnd = slip.effectiveWorkPeriodEnd();
+                if (workEnd != null && !workEnd.isAfter(cutoff) && (accountStart == null || !workEnd.isBefore(accountStart))) {
+                    balance -= slip.getSettledWorkMinutes();
+                }
+            } else if (!entries.isEmpty() && slip.isPayoutOvertime() && slip.getOvertimeHours() != null
+                    && isOvertimePayoutRelevantForBalance(slip, accountStart, legacyByCutoff ? cutoff : null)) {
+                balance -= Math.round(slip.getOvertimeHours() * 60);
+            }
+        }
+        return Math.toIntExact(balance);
     }
 
     /** Read-only payroll entitlement at period end; later earned time cannot fund an earlier payslip. */
@@ -1066,7 +1071,7 @@ public class TimeTrackingService {
         }
         // All already approved payouts consume entitlement, including future payment dates.
         for (Payslip slip : approvedPayslipsForBalance(user)) {
-            if (slip.isPayoutOvertime() && isOvertimePayoutRelevantForBalance(slip, start) && slip.getOvertimeHours() != null)
+            if (slip.isPayoutOvertime() && !slip.isHoursOnly() && isOvertimePayoutRelevantForBalance(slip, start) && slip.getOvertimeHours() != null)
                 balance = Math.subtractExact(balance, (int) Math.round(slip.getOvertimeHours() * 60));
         }
         for (var vacation : vacations) if (vacation.isUsesOvertime()) balance = Math.subtractExact(balance,
@@ -1074,8 +1079,11 @@ public class TimeTrackingService {
         return balance;
     }
 
-    private boolean isOvertimePayoutRelevantForBalance(Payslip payslip,
-                                                        LocalDate balanceStart) {
+    private boolean isOvertimePayoutRelevantForBalance(Payslip payslip, LocalDate balanceStart) {
+        return isOvertimePayoutRelevantForBalance(payslip, balanceStart, null);
+    }
+
+    private boolean isOvertimePayoutRelevantForBalance(Payslip payslip, LocalDate balanceStart, LocalDate cutoff) {
         Payslip original = payslip;
         if (payslip.isCorrection()) {
             // Every signed revision belongs to the original time account, including a correction
@@ -1083,6 +1091,11 @@ public class TimeTrackingService {
             original = payslipRepository.findById(payslip.getCorrectionOfId())
                     .orElseThrow(() -> new IllegalStateException("Original der Überstundenkorrektur fehlt."));
             if (original.isCorrection()) throw new IllegalStateException("Überstundenkorrektur verweist nicht auf einen Originalbeleg.");
+        }
+        if (cutoff != null) {
+            LocalDate workEnd = original.effectiveWorkPeriodEnd();
+            LocalDate effectiveDate = workEnd != null ? workEnd : original.getPayoutDate();
+            if (effectiveDate == null || effectiveDate.isAfter(cutoff)) return false;
         }
         if (balanceStart != null && original.getUser() != null && original.getPeriodEnd() != null) {
             LocalDate originalAccount = getPayrollOvertimeAccountStart(original.getUser(), original.getPeriodEnd());

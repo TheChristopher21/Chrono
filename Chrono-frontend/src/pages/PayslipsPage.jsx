@@ -4,7 +4,7 @@ import { useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import { PayslipHoursComposition } from '../components/HoursTrace';
 import api from '../utils/api';
-import { canEditPayslipPayout, getPayslipPeriod } from '../utils/payrollPeriods';
+import { canEditPayslipPayout, formatPayrollMinutes, getPayslipPeriod } from '../utils/payrollPeriods';
 import { useTranslation } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import ScheduleAllModal from '../components/ScheduleAllModal';
@@ -13,10 +13,24 @@ import { useRefreshOnMutation } from '../hooks/useRefreshOnMutation.js';
 // Styles
 import "../styles/UserPayslipsPageScoped.css"; // <— NEU
 
-const formatPayslipPeriod = (slip) => {
+const PayslipPeriodCell = ({ slip, t, children }) => {
     const { start, end } = getPayslipPeriod(slip);
-    return `${start} – ${end}`;
+    return <td data-label={t('payslips.period')}>
+        {start} – {end}
+        {slip.hoursOnly && <div>{t('payslips.hoursOnlySummary', 'Stundenabschluss · {{hours}} Std:Min.', {
+            hours: formatPayrollMinutes(slip.settledWorkMinutes),
+        })}</div>}
+        {children}
+    </td>;
 };
+
+const PayslipPaymentCells = ({ slip, t }) => (
+    <>
+        <td data-label={t('payslips.gross')}>{slip.hoursOnly ? '–' : `${slip.grossSalary?.toFixed(2) ?? ''} ${slip.currency || 'CHF'}`}</td>
+        <td data-label={t('payslips.net')}>{slip.hoursOnly ? '–' : `${slip.netSalary?.toFixed(2) ?? ''} ${slip.currency || 'CHF'}`}</td>
+        <td data-label={t('payslips.payoutDate')}>{slip.hoursOnly ? '–' : slip.payoutDate}</td>
+    </>
+);
 
 const PayslipsPage = () => {
     const { t } = useTranslation();
@@ -164,9 +178,9 @@ const PayslipsPage = () => {
                                 <tbody>
                                 {pendingSlips.map(ps => (
                                     <tr key={ps.id}>
-                                        <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td><td data-label={t('payslips.period')}>{formatPayslipPeriod(ps)}</td>
-                                        <td data-label={t('payslips.gross')}>{ps.grossSalary?.toFixed(2)} {ps.currency || 'CHF'}</td><td data-label={t('payslips.net')}>{ps.netSalary?.toFixed(2)} {ps.currency || 'CHF'}</td>
-                                        <td data-label={t('payslips.payoutDate')}>{ps.payoutDate}</td>
+                                        <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td>
+                                        <PayslipPeriodCell slip={ps} t={t} />
+                                        <PayslipPaymentCells slip={ps} t={t} />
                                         <td className="actions-col">
                                             {canEditPayslipPayout(ps) && <button type="button" className="button-secondary" onClick={() => editPayoutDate(ps.id, ps.payoutDate)}>{t('payslips.editPayout')}</button>}
                                             <button type="button" className="button-success" onClick={() => approve(ps.id)}>{t('payslips.approve')}</button>
@@ -231,9 +245,10 @@ const PayslipsPage = () => {
                                         return <Fragment key={ps.id}>
                                         <tr>
                                             {isAdmin && <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td>}
-                                            <td data-label={t('payslips.period')}>{formatPayslipPeriod(ps)}{ps.correctionOfId && <div>Differenzbeleg zu #{ps.correctionOfId}{Number(ps.netSalary) < 0 ? ' · Rückforderung / Verrechnung' : ''}</div>}</td>
-                                            <td data-label={t('payslips.gross')}>{ps.grossSalary?.toFixed(2)} {ps.currency || 'CHF'}</td><td data-label={t('payslips.net')}>{ps.netSalary?.toFixed(2)} {ps.currency || 'CHF'}</td>
-                                            <td data-label={t('payslips.payoutDate')}>{ps.payoutDate}</td>
+                                            <PayslipPeriodCell slip={ps} t={t}>
+                                                {ps.correctionOfId && <div>Differenzbeleg zu #{ps.correctionOfId}{Number(ps.netSalary) < 0 ? ' · Rückforderung / Verrechnung' : ''}</div>}
+                                            </PayslipPeriodCell>
+                                            <PayslipPaymentCells slip={ps} t={t} />
                                             <td className="actions-col">
                                                 {!isAdmin && <button type="button" className="button-secondary user-payslip-composition-toggle" aria-expanded={isExpanded} aria-controls={isExpanded ? detailsId : undefined}
                                                     onClick={() => setSelection({ requestedSlip, id: isExpanded ? null : String(ps.id) })}>{t('hoursTrace.composition', 'Zusammensetzung')}</button>}

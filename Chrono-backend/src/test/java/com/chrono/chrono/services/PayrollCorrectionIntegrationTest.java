@@ -185,6 +185,48 @@ class PayrollCorrectionIntegrationTest {
         assertEquals(0, new BigDecimal("30.00").compareTo(proof.amount()));
     }
 
+    @Test void approvedHoursClosingStaysOutOfFinancialPayrollAndCannotBeDuplicated() {
+        var start = LocalDate.of(2026, 11, 20);
+        var end = LocalDate.of(2026, 12, 20);
+        user.setIsHourly(true);
+        user.setTrackingBalanceInMinutes(960);
+        users.saveAndFlush(user);
+        doReturn(end.plusDays(1)).when(calculations).payrollToday();
+        var userId = user.getId();
+        when(tracking.getUnsettledHourlyMinutes(argThat(subject -> subject != null && userId.equals(subject.getId())), any()))
+                .thenReturn(960);
+        var days = List.of(workedDay(start, 301L, 302L, 8), workedDay(end, 303L, 304L, 8));
+        when(tracking.getUserPeriodSummary(any(), any(), any())).thenAnswer(args ->
+                new TimePeriodSummaryDTO("fixture", args.getArgument(1), args.getArgument(2), 960, 0, 0, 960, 960, days));
+
+        var draft = payroll.generateHoursClosing(userId, start, end);
+        assertTrue(draft.isHoursOnly());
+        assertFalse(draft.isApproved());
+        assertEquals(960, draft.getSettledWorkMinutes());
+        assertNotNull(draft.getCalculationSnapshot());
+        var snapshot = draft.getCalculationSnapshot();
+
+        payroll.approvePayslip(draft.getId(), "Hours verified");
+        payroll.approvePayslip(draft.getId(), "Repeated approval");
+        entities.flush();
+        entities.clear();
+        var approved = slips.findById(draft.getId()).orElseThrow();
+        assertTrue(approved.isApproved());
+        assertEquals(start, approved.effectiveWorkPeriodStart());
+        assertEquals(end, approved.effectiveWorkPeriodEnd());
+        assertEquals(960, approved.getSettledWorkMinutes());
+        assertEquals(snapshot, approved.getCalculationSnapshot());
+        assertNull(approved.getPayoutDate());
+        assertEquals(0.0, approved.getGrossSalary());
+        assertEquals(0.0, approved.getNetSalary());
+        assertTrue(ledger.originals(approved.getUser()).isEmpty());
+        verify(pdf, times(1)).generatePayslipPdf(any());
+        verifyNoInteractions(terms, configuration, accounting);
+
+        assertThrows(IllegalStateException.class, () -> payroll.generateHoursClosing(userId, start, end));
+        assertEquals(1, slips.count());
+    }
+
     @Test void externalExportIsRetryableAndConfirmationDoesNotCreateOrModifyPayrollDocuments() {
         user.setIsHourly(true);
         users.saveAndFlush(user);

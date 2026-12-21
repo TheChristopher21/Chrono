@@ -295,7 +295,7 @@ public class PayrollTimeTraceService {
     private User lockUser(Long id) { return users.findByIdForUpdate(id).orElseThrow(PayrollTimeTraceService::notFound); }
 
     private List<Payslip> approvedOriginals(User user) {
-        return payslips.findByUserAndApproved(user, true).stream().filter(slip -> !slip.isCorrection()).toList();
+        return payslips.findByUserAndApproved(user, true).stream().filter(slip -> !slip.isCorrection() && !slip.isHoursOnly()).toList();
     }
 
     private PayrollCalculationService.Calculation readableSnapshot(Payslip slip) {

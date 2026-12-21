@@ -44,6 +44,30 @@ public class PayrollReviewService {
         return review(user, workStart, workEnd, payoutDate, true);
     }
 
+    @Transactional(readOnly = true)
+    public PayrollReviewDTO reviewHoursClosing(User user, LocalDate start, LocalDate end) {
+        validatePeriod(start, end);
+        List<PayrollReviewDTO.Issue> issues = new ArrayList<>();
+        int minutes = 0;
+        try {
+            var closing = calculations.calculateHoursClosing(user, start, end);
+            minutes = closing.minutes();
+            calculations.requireUnsettledHours(user, end, minutes);
+        } catch (IllegalArgumentException | IllegalStateException | org.springframework.web.server.ResponseStatusException exception) {
+            String reason = exception instanceof org.springframework.web.server.ResponseStatusException response
+                    ? response.getReason() : exception.getMessage();
+            add(issues, "CALCULATION_BLOCKED", "BLOCKER", reason, null, null);
+        }
+        var proposed = PayrollService.newHoursClosing(user, start, end, minutes);
+        String conflict = PayrollApprovalGuard.workPeriodConflict(proposed, payslips.findByUser(user));
+        if (conflict != null) add(issues, "WORK_PERIOD_CONFLICT", "BLOCKER", conflict, null, null);
+        if (end.equals(calculations.payrollToday())) {
+            add(issues, "OPEN_WORK_DAY", "WARNING", "Die Freigabe ist ab dem Tag nach dem letzten Arbeitstag möglich.", end, null);
+        }
+        return new PayrollReviewDTO(user.getId(), start, end, minutes, 0, minutes, List.of(), List.copyOf(issues),
+                issues.stream().noneMatch(issue -> "BLOCKER".equals(issue.severity())), false);
+    }
+
     private PayrollReviewDTO review(User user, LocalDate start, LocalDate end, LocalDate payoutDate, boolean rollingHourly) {
         validatePeriod(start, end);
         List<PayrollReviewDTO.Issue> issues = new ArrayList<>();

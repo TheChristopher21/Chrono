@@ -51,6 +51,7 @@ public class PayrollCorrectionService {
         User user = users.findByIdForUpdate(selected.getUser().getId()).orElseThrow();
         entities.refresh(user, LockModeType.PESSIMISTIC_WRITE);
         entities.refresh(selected, LockModeType.PESSIMISTIC_WRITE);
+        if (selected.isHoursOnly()) throw new IllegalStateException("Ein Stundenabschluss ist kein Beleg für einen Lohnkorrekturlauf.");
         if (!selected.isApproved() || selected.isCorrection()) throw new IllegalStateException("Den freigegebenen Originalbeleg zur Rückrechnung auswählen.");
         if (selected.hasRollingWorkPeriod() && input.replacementOvertimeHours() != null && input.replacementOvertimeHours() > 0)
             throw new IllegalArgumentException("Beim Stundenlohn werden die korrigierten Arbeitsstunden vergütet. Eine zusätzliche Zeitkontoauszahlung ist hier nicht möglich.");

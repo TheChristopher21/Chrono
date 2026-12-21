@@ -781,6 +781,67 @@ class TimeTrackingServiceTest {
     }
 
     @Test
+    void onlyApprovedHourlyClosingsDebitAtTheActualWorkEnd() {
+        user.setIsHourly(true);
+        user.setEntryDate(date);
+        LocalDate tomorrow = date.plusDays(1);
+        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(timeTrackingEntryRepository.findByUserOrderByEntryTimestampAsc(user)).thenReturn(List.of(
+                entry(user, date.atTime(9, 0), TimeTrackingEntry.PunchType.START),
+                entry(user, date.atTime(11, 0), TimeTrackingEntry.PunchType.ENDE),
+                entry(user, tomorrow.atTime(8, 0), TimeTrackingEntry.PunchType.START),
+                entry(user, tomorrow.atTime(9, 30), TimeTrackingEntry.PunchType.ENDE)));
+        Payslip approved = hourlyClosing(date, 40, true);
+        Payslip later = hourlyClosing(tomorrow, 60, true);
+        Payslip draft = hourlyClosing(date, 120, false);
+        Payslip legacy = new Payslip();
+        legacy.setApproved(true);
+        legacy.setPayoutOvertime(true);
+        legacy.setOvertimeHours(0.5);
+        legacy.setPeriodEnd(date);
+        legacy.setPayoutDate(tomorrow);
+        Payslip legacyLater = new Payslip();
+        legacyLater.setApproved(true);
+        legacyLater.setPayoutOvertime(true);
+        legacyLater.setOvertimeHours(0.25);
+        legacyLater.setPayoutDate(tomorrow);
+        when(payslipRepository.findByUser(user)).thenReturn(List.of(approved, later, draft, legacy, legacyLater));
+        TimeTrackingService service = spy(timeTrackingService);
+        doReturn(tomorrow).when(service).getCurrentBerlinDate();
+
+        assertEquals(50, service.getUnsettledHourlyMinutes(user, date));
+        assertEquals(65, service.getUnsettledHourlyMinutes(user, tomorrow));
+        service.rebuildUserBalance(user);
+        service.rebuildUserBalance(user);
+        assertEquals(65, user.getTrackingBalanceInMinutes());
+    }
+
+    @Test
+    void approvedHourlyClosingSurvivesRemovalOfTheOriginalPunches() {
+        user.setIsHourly(true);
+        user.setEntryDate(date);
+        when(userRepository.findById(user.getId())).thenReturn(Optional.of(user));
+        when(payslipRepository.findByUser(user)).thenReturn(List.of(hourlyClosing(date, 80, true)));
+        TimeTrackingService service = spy(timeTrackingService);
+        doReturn(date.plusDays(1)).when(service).getCurrentBerlinDate();
+
+        service.rebuildUserBalance(user);
+
+        assertEquals(-80, user.getTrackingBalanceInMinutes());
+    }
+
+    private static Payslip hourlyClosing(LocalDate workEnd, int minutes, boolean approved) {
+        Payslip closing = new Payslip();
+        closing.setWorkPeriodStart(workEnd);
+        closing.setWorkPeriodEnd(workEnd);
+        closing.setPeriodStart(workEnd.withDayOfMonth(1));
+        closing.setPeriodEnd(workEnd.withDayOfMonth(workEnd.lengthOfMonth()));
+        closing.setSettledWorkMinutes(minutes);
+        closing.setApproved(approved);
+        return closing;
+    }
+
+    @Test
     void rebuildUserBalance_standardUserReservesApprovedFutureOvertimePayout() {
         user.setTrackingBalanceInMinutes(0);
         TimeTrackingEntry start = entry(user, date.atTime(9, 0), TimeTrackingEntry.PunchType.START);
@@ -1005,7 +1066,7 @@ class TimeTrackingServiceTest {
         var service = spy(timeTrackingService); doReturn(List.of(first, second)).when(service).getUserHistory(user, start, cutoff);
         Payslip committed = new Payslip(); committed.setApproved(true); committed.setPayoutOvertime(true); committed.setOvertimeHours(0.5); committed.setPayoutDate(cutoff.plusMonths(1));
         Payslip draft = new Payslip(); draft.setPayoutOvertime(true); draft.setOvertimeHours(50.0);
-        when(payslipRepository.findByUser(user)).thenReturn(List.of(committed, draft));
+        when(payslipRepository.findByUser(user)).thenReturn(List.of(committed, draft, hourlyClosing(cutoff, 120, true)));
         assertEquals(150, service.getPayrollOvertimeBalance(user, cutoff));
         assertEquals(9999, user.getTrackingBalanceInMinutes());
         verify(userRepository, org.mockito.Mockito.never()).save(any());

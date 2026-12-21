@@ -101,18 +101,52 @@ public class PayrollService {
         return generatePayslip(userId, workStart, workEnd, payoutDate, null, false, true);
     }
 
+    @Transactional
+    public Payslip generateHoursClosing(Long userId, LocalDate start, LocalDate end) {
+        PayrollReviewService.validatePeriod(start, end);
+        User user = lockForGeneration(userId);
+        var closing = calculations.calculateHoursClosing(user, start, end);
+        Payslip slip = newHoursClosing(user, start, end, closing.minutes());
+        approvalGuard.validateWorkPeriodForCreation(slip);
+        calculations.requireUnsettledHours(user, end, closing.minutes());
+        slip.setCalculationVersion(PayrollCalculationService.HOURS_CLOSING_VERSION);
+        slip.setCalculationSnapshot(calculations.hoursClosingSnapshot(closing));
+        slip.setPayType("hourly");
+        slip.setGrossSalary(0.0);
+        slip.setDeductions(0.0);
+        slip.setNetSalary(0.0);
+        slip.setEmployerContributions(0.0);
+        Payslip saved = payslipRepository.save(slip);
+        audit(saved, "GENERATED", user.getUsername(), "Stundenabschluss über " + closing.minutes() + " Minuten");
+        return saved;
+    }
+
+    static Payslip newHoursClosing(User user, LocalDate start, LocalDate end, int minutes) {
+        Payslip slip = new Payslip();
+        slip.setUser(user);
+        slip.setPeriodStart(start);
+        slip.setPeriodEnd(end);
+        slip.setWorkPeriodStart(start);
+        slip.setWorkPeriodEnd(end);
+        slip.setSettledWorkMinutes(minutes);
+        return slip;
+    }
+
+    private User lockForGeneration(Long userId) {
+        if (entities == null) return userRepository.findById(userId).orElseThrow();
+        // Same lock order as opening/period-input edits and approval: employee, then histories.
+        User user = userRepository.findByIdForUpdate(userId).orElseThrow();
+        entities.refresh(user,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        return user;
+    }
+
     private Payslip generatePayslip(Long userId, LocalDate start, LocalDate end, LocalDate payoutDate,
             Double overtimeHours, boolean payoutOvertime, boolean rollingHourly) {
         PayrollReviewService.validatePeriod(start, end);
         if (payoutOvertime && (overtimeHours == null || !Double.isFinite(overtimeHours) || overtimeHours <= 0)) {
             throw new IllegalArgumentException("Bitte eine positive, endliche Anzahl Überstunden angeben.");
         }
-        User user;
-        if(entities!=null) {
-            // Same lock order as opening/period-input edits and approval: employee, then histories.
-            user=userRepository.findByIdForUpdate(userId).orElseThrow();
-            entities.refresh(user,jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
-        } else user=userRepository.findById(userId).orElseThrow();
+        User user = lockForGeneration(userId);
         var calculation = rollingHourly ? calculations.calculateRollingHourly(user, start, end, payoutDate)
                 : calculations.calculate(user, start, end, overtimeHours, payoutOvertime);
         double basePay = calculation.gross().base().doubleValue();
@@ -242,18 +276,18 @@ public class PayrollService {
         payslipRepository.saveAndFlush(ps);
         recordTimeTrace(ps);
         if (affectsTimeAccount(ps)) timeTrackingService.rebuildUserBalance(ps.getUser());
-        accountingService.recordPayrollPosting(ps);
+        if (!ps.isHoursOnly()) accountingService.recordPayrollPosting(ps);
         audit(ps, "APPROVED", "ADMIN", comment);
         afterCommit(() -> emailService.sendPayslipApprovedMail(ps.getUser(), ps));
     }
     private static boolean affectsTimeAccount(Payslip ps) {
         // Cash/tax/SV-only documents do not change paid overtime. Preserve legacy approval behavior.
-        return ps.isPayoutOvertime() || !PayrollCalculationService.VERSION.equals(ps.getCalculationVersion());
+        return ps.isHoursOnly() || ps.isPayoutOvertime() || !PayrollCalculationService.VERSION.equals(ps.getCalculationVersion());
     }
     private void recordTimeTrace(Payslip slip) {
         // The approval guard already holds the employee lock. At READ_COMMITTED an export
         // finished before that lock was acquired is visible to the trace lookup.
-        if (timeTraces != null) timeTraces.recordApproval(slip);
+        if (timeTraces != null && !slip.isHoursOnly()) timeTraces.recordApproval(slip);
     }
     private void activateOpenings(List<Payslip> batch) {if(openings!=null)batch.stream().filter(p->!p.isApproved()).forEach(openings::activateFor);}
 
@@ -270,7 +304,7 @@ public class PayrollService {
             ps.setLocked(true);
             String pdf = pdfService.generatePayslipPdf(ps);
             ps.setPdfPath(pdf);
-            accountingService.recordPayrollPosting(ps);
+            if (!ps.isHoursOnly()) accountingService.recordPayrollPosting(ps);
             audit(ps, "APPROVED", "ADMIN", comment);
             afterCommit(() -> emailService.sendPayslipApprovedMail(ps.getUser(), ps));
         }
@@ -294,7 +328,7 @@ public class PayrollService {
             String pdf = pdfService.generatePayslipPdf(ps);
             ps.setPdfPath(pdf);
             audit(ps, "APPROVED", "ADMIN", comment);
-            accountingService.recordPayrollPosting(ps);
+            if (!ps.isHoursOnly()) accountingService.recordPayrollPosting(ps);
             afterCommit(() -> emailService.sendPayslipApprovedMail(ps.getUser(), ps));
         }
         if (!slips.isEmpty()) {
@@ -441,6 +475,7 @@ public class PayrollService {
     @Transactional
     public void setPayoutDate(Long payslipId, LocalDate payoutDate) {
         Payslip ps = payslipRepository.findById(payslipId).orElseThrow();
+        if (ps.isHoursOnly()) throw new IllegalArgumentException("Ein Stundenabschluss hat kein Auszahlungsdatum.");
         if (ps.isApproved()) throw new IllegalStateException("Das Auszahlungsdatum einer freigegebenen Abrechnung darf nicht nachträglich verändert werden.");
         if (ps.hasRollingWorkPeriod() && !ps.isCorrection() && !Objects.equals(payoutDate, ps.getPayoutDate())) {
             throw new IllegalArgumentException("Für ein anderes Auszahlungsdatum einen neuen Stundenlohnentwurf erstellen.");

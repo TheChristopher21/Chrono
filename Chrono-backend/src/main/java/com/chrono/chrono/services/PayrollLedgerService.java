@@ -29,7 +29,8 @@ public class PayrollLedgerService {
         public void requireComplete() { if (!complete) throw new IllegalStateException("Für die Jahresberechnung fehlen lückenlose Grundlagen seit Jahresbeginn/Eintritt. Vorperioden als bestätigte Eröffnungswerte erfassen oder fehlende neue Lohnmonate abrechnen."); }
     }
     public List<Payslip> originals(User user) {
-        return approved(user).stream().filter(p -> !p.isCorrection()).sorted(Comparator.comparing(Payslip::getPeriodStart).thenComparing(Payslip::getId)).toList();
+        return approved(user).stream().filter(p -> !p.isCorrection() && !p.isHoursOnly())
+                .sorted(Comparator.comparing(Payslip::getPeriodStart).thenComparing(Payslip::getId)).toList();
     }
     public Payslip latest(Payslip original) {
         return approved(original.getUser()).stream()

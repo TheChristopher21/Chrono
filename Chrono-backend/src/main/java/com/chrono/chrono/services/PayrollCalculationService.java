@@ -14,6 +14,7 @@ import java.util.*;
 @Service
 public class PayrollCalculationService {
     public static final String VERSION = "chrono-payroll-2026-v8";
+    static final String HOURS_CLOSING_VERSION = "chrono-hours-closing-v1";
     @org.springframework.beans.factory.annotation.Autowired(required=false) private PayrollHistoricalSettlementService historical;
     @org.springframework.beans.factory.annotation.Autowired(required=false) private PayrollPaymentLedgerService payments;
     private final PayrollTermsService terms;
@@ -109,6 +110,76 @@ public class PayrollCalculationService {
         return calculateRollingHourly(user, workStart, workEnd, payoutDate, Map.of(), null);
     }
 
+    record HoursClosing(LocalDate start, LocalDate end, int minutes, List<WorkPunch> punches) {}
+    record WorkPunch(Long id, LocalDateTime timestamp, TimeTrackingEntry.PunchType type) {}
+
+    HoursClosing calculateHoursClosing(User user, LocalDate start, LocalDate end) {
+        PayrollReviewService.validatePeriod(start, end);
+        if (end.isAfter(payrollToday())) throw new IllegalStateException("Arbeitstage in der Zukunft können nicht abgeschlossen werden.");
+        if (!Boolean.TRUE.equals(user.getIsHourly()) || user.getEntryDate() != null && start.isBefore(user.getEntryDate())
+                || employment.resolveUserSnapshotsForRange(user, start, end).values().stream()
+                        .anyMatch(day -> !Boolean.TRUE.equals(day.getIsHourly()))) {
+            throw new IllegalStateException("Für den Stundenabschluss muss die Person im gesamten Zeitraum im Stundenlohn geführt werden.");
+        }
+        var days = tracking.getUserPeriodSummary(user, start, end).getDailySummaries();
+        List<WorkPunch> punches = new ArrayList<>();
+        int minutes = 0;
+        for (var day : days) {
+            if (day.isNeedsCorrection() || day.getPrimaryTimes() != null && day.getPrimaryTimes().isOpen()) {
+                throw new IllegalStateException("Offene oder korrekturbedürftige Stempel am " + day.getDate() + " zuerst klären.");
+            }
+            LocalDateTime clockIn = null;
+            for (var entry : day.getEntries()) {
+                LocalDateTime time = entry.getEntryTimestamp();
+                var type = entry.getPunchType();
+                if (type == TimeTrackingEntry.PunchType.START && clockIn == null) {
+                    clockIn = time;
+                } else if (type == TimeTrackingEntry.PunchType.ENDE && clockIn != null && time.isAfter(clockIn)) {
+                    minutes = Math.addExact(minutes, Math.toIntExact(Duration.between(clockIn, time).toMinutes()));
+                    clockIn = null;
+                } else {
+                    throw new IllegalStateException("Unvollständige oder ungültige Stempelfolge am " + day.getDate() + ".");
+                }
+                punches.add(new WorkPunch(entry.getId(), time, type));
+            }
+            if (clockIn != null) throw new IllegalStateException("Ein Endstempel fehlt am " + day.getDate() + ".");
+        }
+        if (minutes == 0) throw new IllegalStateException("Im gewählten Zeitraum sind keine Arbeitsstunden zum Abschliessen erfasst.");
+        return new HoursClosing(start, end, minutes, List.copyOf(punches));
+    }
+
+    void requireUnsettledHours(User user, LocalDate cutoff, int minutes) {
+        if (minutes > tracking.getUnsettledHourlyMinutes(user, cutoff)) {
+            throw new IllegalStateException("Die ausgewählten Arbeitsstunden übersteigen den verfügbaren Stundensaldo am " + cutoff + ".");
+        }
+    }
+
+    String hoursClosingSnapshot(HoursClosing closing) {
+        try { return json.writeValueAsString(closing); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("Der Stundenabschluss konnte nicht gesichert werden.", e);
+        }
+    }
+
+    void validateHoursClosingDraft(Payslip slip) {
+        if (!HOURS_CLOSING_VERSION.equals(slip.getCalculationVersion()) || !slip.hasRollingWorkPeriod()
+                || !Objects.equals(slip.getWorkPeriodStart(), slip.getPeriodStart())
+                || !Objects.equals(slip.getWorkPeriodEnd(), slip.getPeriodEnd())
+                || slip.isCorrection() || slip.getPayoutDate() != null || slip.isPayoutOvertime()
+                || slip.getOvertimeHours() != null || slip.getGrossSalary() != 0.0 || slip.getDeductions() != 0.0
+                || slip.getNetSalary() != 0.0 || slip.getEmployerContributions() != 0.0) {
+            throw new IllegalStateException("Der Entwurf ist kein gültiger Stundenabschluss.");
+        }
+        if (!slip.getWorkPeriodEnd().isBefore(payrollToday())) {
+            throw new IllegalStateException("Die Freigabe ist frühestens am Tag nach dem letzten Arbeitstag möglich.");
+        }
+        var current = calculateHoursClosing(slip.getUser(), slip.getWorkPeriodStart(), slip.getWorkPeriodEnd());
+        if (!Objects.equals(slip.getSettledWorkMinutes(), current.minutes())
+                || !Objects.equals(slip.getCalculationSnapshot(), hoursClosingSnapshot(current))) {
+            throw new IllegalStateException("Die Zeiterfassung hat sich geändert. Bitte den Stundenabschluss neu erstellen.");
+        }
+    }
+
     Calculation calculateRollingHourly(User user, LocalDate workStart, LocalDate workEnd, LocalDate payoutDate,
             Map<Long, Payslip> provisional, Long openingVersionId) {
         PayrollReviewService.validatePeriod(workStart, workEnd);
@@ -202,7 +273,7 @@ public class PayrollCalculationService {
         catch (Exception e) { throw new IllegalStateException("Berechnungsgrundlagen konnten nicht gesichert werden.", e); }
     }
     public Calculation savedCalculation(Payslip slip){return ledger.read(slip);}
-    public boolean financialOriginal(Payslip slip){return ledger.latest(slip).getCalculationSnapshot()!=null;}
+    public boolean financialOriginal(Payslip slip){return !slip.isHoursOnly() && ledger.latest(slip).getCalculationSnapshot()!=null;}
     LocalDate payrollToday(){return LocalDate.now(ZoneId.of("Europe/Zurich"));}
     public Calculation applyYearAssignment(User user,Calculation c,LocalDate payoutDate,PayrollYearAssignment assignment,Map<Long,Payslip> provisional) {
         PayrollCorrectionService.validateCorrectionDate(c.periodStart(),payoutDate,assignment);

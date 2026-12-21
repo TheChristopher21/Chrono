@@ -71,7 +71,7 @@ public class PayrollApprovalGuard {
             var calculation=calculations.savedCalculation(first);
             boolean openingCorrection=calculation!=null&&calculation.correction()!=null&&(calculation.correction().openingVersionId()!=null||Boolean.TRUE.equals(calculation.correction().financialOnly()));
             // A normal SELECT could still see the snapshot from before the employee lock was acquired.
-            var affected = payslips.findApprovedForUpdate(first.getUser()).stream().filter(s -> !s.isCorrection()
+            var affected = payslips.findApprovedForUpdate(first.getUser()).stream().filter(s -> !s.isCorrection() && !s.isHoursOnly()
                     && s.getPeriodStart().getYear() == first.getPeriodStart().getYear() && !s.getPeriodStart().isBefore(first.getPeriodStart()))
                     .filter(s -> !openingCorrection||calculations.financialOriginal(s)).map(Payslip::getId).sorted().toList();
             if (!affected.equals(members.stream().map(Payslip::getCorrectionOfId).sorted().toList())) throw new IllegalStateException("Weitere Folgemonate wurden freigegeben. Korrekturlauf neu erstellen.");
@@ -84,11 +84,20 @@ public class PayrollApprovalGuard {
                     .forEach(workPlan::add);
             Map<java.time.LocalDate, BigDecimal> requestedMinutesByAccount = new LinkedHashMap<>();
             Map<Long, Payslip> provisional = new LinkedHashMap<>();
+            int closingMinutes = 0;
             for (Payslip slip : batch.stream().sorted(Comparator.comparing(Payslip::getPeriodEnd, Comparator.nullsFirst(Comparator.naturalOrder()))).toList()) {
                 if (slip.isApproved() || !Objects.equals(slip.getUser().getId(), user.getId())) continue;
                 validateWorkPeriod(slip);
                 validateAmounts(slip);
-                if (slip.isCorrection()) calculations.validateDraft(slip, provisional); else calculations.validateDraft(slip);
+                if (slip.isHoursOnly()) {
+                    calculations.validateHoursClosingDraft(slip);
+                    closingMinutes = Math.addExact(closingMinutes, slip.getSettledWorkMinutes());
+                    calculations.requireUnsettledHours(user, slip.effectiveWorkPeriodEnd(), closingMinutes);
+                } else if (slip.isCorrection()) {
+                    calculations.validateDraft(slip, provisional);
+                } else {
+                    calculations.validateDraft(slip);
+                }
                 PayrollReviewService.validatePeriod(slip.getPeriodStart(), slip.getPeriodEnd());
                 if (!slip.isCorrection()) {
                     String conflict = workPeriodConflict(slip, workPlan, true);
@@ -99,7 +108,9 @@ public class PayrollApprovalGuard {
                             && (Objects.equals(other.getId(), slip.getCorrectionOfId()) || Objects.equals(other.getCorrectionOfId(), slip.getCorrectionOfId()))) {
                         continue;
                     }
-                    if (PayrollReviewService.overlaps(other, slip.getPeriodStart(), slip.getPeriodEnd())) {
+                    if (slip.isCorrection() && other.isHoursOnly()) continue;
+                    if (!slip.isHoursOnly() && !other.isHoursOnly()
+                            && PayrollReviewService.overlaps(other, slip.getPeriodStart(), slip.getPeriodEnd())) {
                         throw new IllegalStateException("Abrechnung #" + slip.getId() + " überschneidet sich mit Abrechnung #" + other.getId() + ". Bitte zuerst den Korrekturfall klären.");
                     }
                     if (rollingWorkPeriodsOverlap(slip, other)) {
@@ -121,6 +132,7 @@ public class PayrollApprovalGuard {
                     if (requestedMinutes.compareTo(BigDecimal.valueOf(Math.max(0, tracking.getPayrollOvertimeBalance(user, slip.getPeriodEnd())))) > 0) throw new IllegalStateException("Die gesammelten Auszahlungen übersteigen den bis zum jeweiligen Periodenende erarbeiteten Saldo.");
                 }
             }
+            if (closingMinutes > 0) calculations.requireUnsettledHours(user, calculations.payrollToday(), closingMinutes);
             BigDecimal requestedMinutes = requestedMinutesByAccount.getOrDefault(
                     tracking.getPayrollOvertimeAccountStart(user, java.time.LocalDate.now(java.time.ZoneId.of("Europe/Zurich"))), BigDecimal.ZERO);
             if (requestedMinutes.signum() > 0 && (user.getTrackingBalanceInMinutes() == null
@@ -149,9 +161,11 @@ public class PayrollApprovalGuard {
             if (rolling || other.hasRollingWorkPeriod()) {
                 String document = (other.isApproved() ? "der freigegebenen Abrechnung #" : "dem Entwurf #") + other.getId();
                 if (rollingWorkPeriodsOverlap(candidate, other)) return "Der Arbeitszeitraum überschneidet sich mit " + document + ".";
-                if (PayrollReviewService.overlaps(other, candidate.getPeriodStart(), candidate.getPeriodEnd()))
+                if (!candidate.isHoursOnly() && !other.isHoursOnly()
+                        && PayrollReviewService.overlaps(other, candidate.getPeriodStart(), candidate.getPeriodEnd()))
                     return "Der Lohnmonat überschneidet sich mit " + document + ".";
             }
+            if (candidate.isHoursOnly() || other.isHoursOnly()) continue;
             if (!rolling || !other.isApproved() && !includeBatchDrafts || other.getPeriodStart() == null || other.getPeriodEnd() == null) continue;
             if (other.getPeriodEnd().isBefore(candidate.getPeriodStart())
                     && (earlier == null || other.getPeriodEnd().isAfter(earlier.getPeriodEnd()))) earlier = other;

@@ -13,6 +13,37 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PdfPayrollSnapshotTest {
+    @Test void hoursStatementShowsSettledTimeWithoutFinancialDataInBothLanguages() throws Exception {
+        var slip = fixture("CHF");
+        slip.getUser().setCompany(new Company("Praxis Muster"));
+        slip.getUser().setPersonnelNumber("SYN-42");
+        slip.setPeriodStart(LocalDate.of(2026, 11, 20));
+        slip.setPeriodEnd(LocalDate.of(2026, 12, 21));
+        slip.setWorkPeriodStart(slip.getPeriodStart());
+        slip.setWorkPeriodEnd(slip.getPeriodEnd());
+        slip.setSettledWorkMinutes(1014);
+
+        for (String lang : List.of("de", "en")) {
+            byte[] pdf = new PdfService().generatePayslipPdfBytes(slip, lang);
+            assertNotNull(pdf);
+            var reader = new PdfReader(pdf);
+            assertEquals(1, reader.getNumberOfPages());
+            String text = PdfTextExtractor.getTextFromPage(reader, 1);
+            reader.close();
+            boolean en = "en".equals(lang);
+            for (String expected : List.of(en ? "Hours statement" : "Stundenabschluss", en ? "16 h 54 min" : "16 Std. 54 Min.",
+                    "2026-11-20 - 2026-12-21", "Anna Synthetisch", "Praxis Muster", "SYN-42")) {
+                assertTrue(text.contains(expected), expected);
+            }
+            for (String unexpected : List.of("Bruttolohn", "Gross salary", "Auszahlungsdatum", "Payout date",
+                    "Quellensteuer", "Withholding tax", "5500", "CHF")) {
+                assertFalse(text.contains(unexpected), unexpected);
+            }
+            Files.createDirectories(Path.of("target/payroll-preview"));
+            Files.write(Path.of("target/payroll-preview", "hours-statement-" + lang + ".pdf"), pdf);
+        }
+    }
+
     @Test void historicalSettlementPdfSeparatesUnchangedOriginalsFromNewBasesAndSignedCharges() throws Exception {
         for(String currency:List.of("CHF","EUR")){
             Payslip slip=fixture(currency);boolean de=currency.equals("EUR");slip.setGrossSalary(500.0);slip.setDeductions(600.0);slip.setNetSalary(-100.0);slip.setEarnings(List.of(new PayComponent("Arrears payment",500.0)));

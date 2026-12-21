@@ -74,11 +74,16 @@ public class PayslipController {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate end,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate payoutDate,
             @RequestParam(defaultValue = "false") boolean rollingHourly,
+            @RequestParam(defaultValue = "false") boolean hoursOnly,
             Principal principal) {
         User requester = requireRequester(principal);
         User target = requireTargetUser(userId);
         requirePayrollAccess(requester, target);
         try {
+            if (hoursOnly) {
+                validateHoursClosingRequest(rollingHourly, payoutDate, false, null);
+                return ResponseEntity.ok(payrollReviewService.reviewHoursClosing(target, start, end));
+            }
             return ResponseEntity.ok(rollingHourly ? payrollReviewService.reviewRollingHourly(target, start, end, payoutDate)
                     : payrollReviewService.review(target, start, end));
         } catch (IllegalArgumentException exception) {
@@ -118,13 +123,25 @@ public class PayslipController {
             @RequestParam(defaultValue = "false") boolean payoutOvertime,
             @RequestParam(required = false) Double overtimeHours,
             @RequestParam(defaultValue = "false") boolean rollingHourly,
+            @RequestParam(defaultValue = "false") boolean hoursOnly,
             Principal principal) {
         User requester = requireRequester(principal);
         requirePayrollAccess(requester, requireTargetUser(userId));
+        if (hoursOnly) {
+            validateHoursClosingRequest(rollingHourly, payoutDate, payoutOvertime, overtimeHours);
+            return ResponseEntity.ok(new PayslipDTO(payrollService.generateHoursClosing(userId, start, end)));
+        }
         Payslip ps = rollingHourly
                 ? payrollService.generateRollingHourlyPayslip(userId, start, end, payoutDate, overtimeHours, payoutOvertime)
                 : payrollService.generatePayslip(userId, start, end, payoutDate, overtimeHours, payoutOvertime);
         return ResponseEntity.ok(new PayslipDTO(ps));
+    }
+
+    private static void validateHoursClosingRequest(boolean rollingHourly, LocalDate payoutDate,
+            boolean payoutOvertime, Double overtimeHours) {
+        if (rollingHourly || payoutDate != null || payoutOvertime || overtimeHours != null) {
+            throw new IllegalArgumentException("Für einen Stundenabschluss nur den Arbeitszeitraum auswählen.");
+        }
     }
 
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN', 'PAYROLL_ADMIN')")
@@ -343,7 +360,7 @@ public class PayslipController {
         } else {
             sb.append("userId,periodStart,periodEnd,gross,deductions,net,currency,documentId,correctionOfId,approved\n");
         }
-        payrollService.getAllPayslips(requester).forEach(ps -> {
+        payrollService.getAllPayslips(requester).stream().filter(ps -> !ps.isHoursOnly()).forEach(ps -> {
             String currency = new PayslipDTO(ps).getCurrency();
             sb.append(ps.getUser().getId()).append(',')
               .append(ps.getPeriodStart()).append(',')

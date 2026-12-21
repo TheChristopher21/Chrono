@@ -357,6 +357,58 @@ describe('AdminPayslipsPage', () => {
     });
   });
 
+  it('switches explicitly from a blocked financial preview to an hours-only draft', async () => {
+    const previous = apiMock.get.getMockImplementation();
+    let resolveReview;
+    const financialError = 'Für diesen Zeitraum fehlen bestätigte Schweizer Lohnregeln.';
+    apiMock.post.mockRejectedValueOnce({ response: { data: { message: financialError } } });
+    apiMock.get.mockImplementation((url, options) => {
+      if (url !== '/api/payslips/admin/review') return previous(url, options);
+      if (options.params.hoursOnly) return new Promise(resolve => { resolveReview = resolve; });
+      return Promise.resolve({ data: {
+        ready: false,
+        days: [],
+        issues: [{ code: 'CALCULATION_BLOCKED', severity: 'BLOCKER', message: 'Bestätigte Lohnregeln fehlen.' }],
+      } });
+    });
+    const user = userEvent.setup();
+    render(<AdminPayslipsPage />);
+    await screen.findByText('Anna Offen');
+    await user.click(screen.getByRole('button', { name: '+ Neue Abrechnung' }));
+    const wizard = screen.getByRole('region', { name: 'Neue Lohnabrechnung erstellen' });
+    const section = within(wizard);
+    const employee = section.getByLabelText('Mitarbeiter');
+    await user.selectOptions(employee, '101');
+    expect(section.queryByLabelText('Nur Stunden abschliessen')).not.toBeInTheDocument();
+    await user.click(section.getByLabelText('Ueberstunden auszahlen'));
+    await user.selectOptions(employee, '104');
+    fireEvent.change(section.getByLabelText('Startdatum'), { target: { value: '2026-11-20' } });
+    fireEvent.change(section.getByLabelText('Enddatum'), { target: { value: '2026-12-21' } });
+    fireEvent.change(section.getByLabelText('Auszahlung'), { target: { value: '2026-12-24' } });
+    const mode = section.getByLabelText('Nur Stunden abschliessen');
+    expect(mode).not.toBeChecked();
+    await user.click(section.getByRole('button', { name: 'Abrechnung erstellen' }));
+    expect(await section.findByRole('alert')).toHaveTextContent(financialError);
+    await user.click(section.getByRole('button', { name: 'Vorschau berechnen' }));
+    expect(await section.findByText('Bestätigte Lohnregeln fehlen.')).toBeInTheDocument();
+    expect(section.getByRole('button', { name: 'Abrechnung erstellen' })).toBeDisabled();
+
+    await user.click(mode);
+    expect(section.queryByLabelText('Auszahlung')).not.toBeInTheDocument();
+    expect(section.queryByLabelText('Ueberstunden auszahlen')).not.toBeInTheDocument();
+    expect(section.queryByText('Bestätigte Lohnregeln fehlen.')).not.toBeInTheDocument();
+    expect(section.queryByText(financialError)).not.toBeInTheDocument();
+    const params = { userId: '104', start: '2026-11-20', end: '2026-12-21', hoursOnly: true };
+    expect(apiMock.get).toHaveBeenLastCalledWith('/api/payslips/admin/review', { params });
+    const create = section.getByRole('button', { name: 'Stundenabschluss erstellen' });
+    expect(create).toBeDisabled();
+    await act(async () => resolveReview({ data: { ready: true, workedMinutes: 1014, days: [], issues: [] } }));
+    expect(section.getByText('16:54')).toBeInTheDocument();
+    expect(section.queryByText('Verifizierter Nettolohn')).not.toBeInTheDocument();
+    await user.click(create);
+    expect(apiMock.post).toHaveBeenLastCalledWith('/api/payslips/generate', null, { params });
+  });
+
   it('displays and filters rolling payslips by their recorded work period', async () => {
     const previous = apiMock.get.getMockImplementation();
     apiMock.get.mockImplementation((url, ...args) => url === '/api/payslips/admin/pending'
@@ -403,6 +455,51 @@ describe('AdminPayslipsPage', () => {
     const correctionRow = within(rowFor('Mila Offen'));
     await user.click(correctionRow.getByRole('button', { name: 'Weitere Aktionen' }));
     expect(correctionRow.getByRole('button', { name: 'Auszahlung aendern' })).toBeInTheDocument();
+  });
+
+  it('shows hours-only records as hours while retaining approval and PDF actions', async () => {
+    const previous = apiMock.get.getMockImplementation();
+    const draft = {
+      ...pendingSlip,
+      hoursOnly: true,
+      settledWorkMinutes: 1014,
+      workPeriodStart: '2026-06-20',
+      workPeriodEnd: '2026-07-21',
+      payoutDate: null,
+      grossSalary: 0,
+      netSalary: 0,
+      employerContributions: 0,
+    };
+    const approved = { ...draft, id: 14, firstName: 'Bea', lastName: 'Freigegeben', approved: true };
+    apiMock.get.mockImplementation((url, ...args) => {
+      if (url === '/api/payslips/admin/pending') return Promise.resolve({ data: [draft] });
+      if (url === '/api/payslips/admin/approved') return Promise.resolve({ data: [approved] });
+      return previous(url, ...args);
+    });
+    const user = userEvent.setup();
+    render(<AdminPayslipsPage />);
+    await screen.findByText('Anna Offen');
+
+    const draftRow = within(rowFor('Anna Offen'));
+    expect(draftRow.getByText('Stundenabschluss · 16:54 Std:Min.')).toBeInTheDocument();
+    expect(draftRow.queryByText(/CHF/)).not.toBeInTheDocument();
+    expect(screen.getByText('Auszahlung gesamt').closest('article')).not.toHaveTextContent('CHF');
+    await user.click(draftRow.getByRole('checkbox'));
+    expect(screen.queryByRole('button', { name: 'Auszahlung planen' })).not.toBeInTheDocument();
+    await user.click(draftRow.getByRole('button', { name: 'Pruefen' }));
+    const draftDrawer = within(screen.getByRole('dialog', { name: 'Stundenabschluss: Anna Offen' }));
+    expect(draftDrawer.getByText('Abgeschlossene Arbeitszeit')).toBeInTheDocument();
+    expect(draftDrawer.getByRole('button', { name: 'Freigeben' })).toBeEnabled();
+    expect(draftDrawer.getByRole('button', { name: 'PDF oeffnen' })).toBeEnabled();
+    expect(draftDrawer.queryByRole('button', { name: 'Korrigieren' })).not.toBeInTheDocument();
+    await user.click(draftDrawer.getByRole('button', { name: 'Schliessen' }));
+
+    const approvedRow = within(rowFor('Bea Freigegeben'));
+    await user.click(approvedRow.getByRole('button', { name: 'Weitere Aktionen' }));
+    await user.click(approvedRow.getByRole('button', { name: 'Details anzeigen' }));
+    const approvedDrawer = within(screen.getByRole('dialog', { name: 'Stundenabschluss: Bea Freigegeben' }));
+    expect(approvedDrawer.queryByRole('button', { name: 'Rückrechnung erstellen' })).not.toBeInTheDocument();
+    expect(approvedDrawer.getByRole('button', { name: 'PDF oeffnen' })).toBeEnabled();
   });
 
   it('converts overtime entered as hours and minutes before creating the payslip', async () => {

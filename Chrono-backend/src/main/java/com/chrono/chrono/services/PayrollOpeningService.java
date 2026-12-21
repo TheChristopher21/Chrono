@@ -57,7 +57,7 @@ public class PayrollOpeningService {
         entities.refresh(user,LockModeType.PESSIMISTIC_WRITE);
         if (user.isDeleted() || user.getCompany()==null || !Objects.equals(user.getCompany().getId(),companyId)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
         // Once used, an opening cannot silently change the basis of approved payroll.
-        boolean used=slips.findApprovedForUpdate(user).stream().anyMatch(p -> p.getPeriodStart()!=null
+        boolean used=slips.findApprovedForUpdate(user).stream().anyMatch(p -> !p.isHoursOnly() && p.getPeriodStart()!=null
                 && p.getPeriodStart().getYear()==input.payrollStart().getYear() && p.getCalculationSnapshot()!=null);
         var previous=year(user,input.payrollStart());
         if(used&&!staging)throw bad("Für dieses Jahr bestehen freigegebene Lohnberechnungen. Eine Eröffnungsberichtigung mit gemeinsamem Korrekturlauf ist erforderlich.");

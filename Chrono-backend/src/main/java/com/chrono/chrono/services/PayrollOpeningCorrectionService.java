@@ -24,7 +24,7 @@ public class PayrollOpeningCorrectionService {
         if(input==null||input.correction()==null)throw new IllegalArgumentException("Eröffnungsdaten und Korrekturgrund/-datum fehlen.");
         var version=openings.stageCorrection(companyId,actorId,input.opening());
         User user=users.findByIdForUpdate(version.getUserId()).orElseThrow();
-        var first=slips.findApprovedForUpdate(user).stream().filter(p->!p.isCorrection()&&p.getCalculationSnapshot()!=null&&!p.getPeriodStart().isBefore(version.getPayrollStart()))
+        var first=slips.findApprovedForUpdate(user).stream().filter(p->!p.isCorrection()&&!p.isHoursOnly()&&p.getCalculationSnapshot()!=null&&!p.getPeriodStart().isBefore(version.getPayrollStart()))
                 .filter(p->p.getPeriodStart().getYear()==version.getPayrollStart().getYear()).min(Comparator.comparing(Payslip::getPeriodStart).thenComparing(Payslip::getId)).orElseThrow();
         var request=input.correction();
         var documents=corrections.generate(first.getId(),new PayrollCorrectionService.Request(request.reason(),request.payoutDate(),null,request.yearAssignment(),version.getId()),actor);

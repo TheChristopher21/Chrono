@@ -32,6 +32,8 @@ public class Payslip {
     private Double taxFreeAllowances;
     private Double overtimeHours;
     private boolean payoutOvertime = false;
+    @Column(name = "settled_work_minutes")
+    private Integer settledWorkMinutes;
 
     @ElementCollection
     @CollectionTable(name = "payslip_earnings", joinColumns = @JoinColumn(name = "payslip_id"))
@@ -119,6 +121,9 @@ public class Payslip {
 
     public boolean isPayoutOvertime() { return payoutOvertime; }
     public void setPayoutOvertime(boolean payoutOvertime) { this.payoutOvertime = payoutOvertime; }
+    public Integer getSettledWorkMinutes() { return settledWorkMinutes; }
+    public void setSettledWorkMinutes(Integer settledWorkMinutes) { this.settledWorkMinutes = settledWorkMinutes; }
+    public boolean isHoursOnly() { return settledWorkMinutes != null; }
 
     public List<PayComponent> getEarnings() { return earnings; }
     public void setEarnings(List<PayComponent> earnings) { this.earnings = earnings; }

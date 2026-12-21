@@ -36,6 +36,7 @@ public class PayslipDTO {
     private boolean approved;
     private Double overtimeHours;
     private boolean payoutOvertime;
+    private Integer settledWorkMinutes;
     private Long correctionOfId;
     private String correctionBatch;
     private String correctionReason;
@@ -73,6 +74,7 @@ public class PayslipDTO {
         this.approved = ps.isApproved();
         this.overtimeHours = ps.getOvertimeHours();
         this.payoutOvertime = ps.isPayoutOvertime();
+        this.settledWorkMinutes = ps.getSettledWorkMinutes();
         this.correctionOfId = ps.getCorrectionOfId(); this.correctionBatch = ps.getCorrectionBatch();
         if (ps.isCorrection() && ps.getCalculationSnapshot() != null) {
             try {
@@ -116,6 +118,8 @@ public class PayslipDTO {
     public String getCurrency() { return currency; }
     public Double getOvertimeHours() { return overtimeHours; }
     public boolean isPayoutOvertime() { return payoutOvertime; }
+    public Integer getSettledWorkMinutes() { return settledWorkMinutes; }
+    public boolean isHoursOnly() { return settledWorkMinutes != null; }
     public Long getCorrectionOfId() { return correctionOfId; }
     public String getCorrectionBatch() { return correctionBatch; }
     public String getCorrectionReason() { return correctionReason; }
