@@ -11,7 +11,7 @@ Chrono ist eine Zeiterfassungsanwendung, die aus einem Spring Boot Backend und e
 ## Voraussetzungen
 
 - **Java 17** oder neuer
-- **Node.js** und **npm** (empfohlen Version 18 oder höher)
+- **Node.js 24 LTS** (ab 24.15) und **npm**
 - Eine MySQL‑Datenbank
 
 ## Setup und Starten
@@ -46,6 +46,14 @@ Chrono ist eine Zeiterfassungsanwendung, die aus einem Spring Boot Backend und e
    ```bash
    npm run electron
    ```
+
+Auf Debian 12 die Linux-Installer mit Clang 19 bauen. Die nativen
+PC/SC-Module benötigen einen Compiler, der die aktuellen Electron-Header
+unterstützt.
+
+```bash
+CC=clang-19 CXX=clang++-19 npm run dist:linux
+```
 
 ## Projektstruktur
 

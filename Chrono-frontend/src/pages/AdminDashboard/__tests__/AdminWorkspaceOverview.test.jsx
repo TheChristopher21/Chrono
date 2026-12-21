@@ -44,7 +44,7 @@ beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-09-14T12:00:00'));
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('AdminWorkspaceOverview', () => {
     it('shows the previous day for requests without a linked stamp and removes the task after approval', async () => {
@@ -217,7 +217,7 @@ describe('AdminWorkspaceOverview', () => {
     });
 
     it('shows three tasks on short desktop viewports, with explicit links to every task and further absence', () => {
-        vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() });
+        vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
         const corrections = correctionDays(6);
         const input = props({ allCorrections: corrections, allVacations: [
             { id: 10, username: 'Mirjam', startDate: '2026-09-14', endDate: '2026-09-15', approved: true },
@@ -242,7 +242,7 @@ describe('AdminWorkspaceOverview', () => {
     it('keeps an expanded decision and its note mounted when the viewport becomes shorter', () => {
         let onChange;
         const media = { matches: false, addEventListener: vi.fn((_event, callback) => { onChange = callback; }), removeEventListener: vi.fn() };
-        vi.spyOn(window, 'matchMedia').mockReturnValue(media);
+        vi.stubGlobal('matchMedia', vi.fn(() => media));
         const corrections = correctionDays(6);
         const { container, unmount } = render(<AdminWorkspaceOverview {...props({ allCorrections: corrections })} />);
         const fifthRow = container.querySelectorAll('.aw-task')[4];
@@ -261,7 +261,8 @@ describe('AdminWorkspaceOverview', () => {
     it('uses four preview rows on medium-height desktops and five when the compact desktop queries do not match', () => {
         const medium = { matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() };
         const noMatch = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() };
-        const matchMedia = vi.spyOn(window, 'matchMedia').mockImplementation(query => query.includes('940px') ? medium : noMatch);
+        const matchMedia = vi.fn(query => query.includes('940px') ? medium : noMatch);
+        vi.stubGlobal('matchMedia', matchMedia);
         const corrections = correctionDays(6);
         const { container, unmount } = render(<AdminWorkspaceOverview {...props({ allCorrections: corrections })} />);
         expect(container.querySelectorAll('.aw-task')).toHaveLength(4);

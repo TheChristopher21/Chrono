@@ -11,7 +11,7 @@ const deferred = () => {
     const promise = new Promise(done => { resolve = done; });
     return { promise, resolve };
 };
-beforeEach(() => apiMock.get.mockReset());
+beforeEach(() => { apiMock.get.mockReset(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe('server-backed workspace vacation balance', () => {

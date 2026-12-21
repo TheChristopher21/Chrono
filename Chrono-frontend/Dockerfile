@@ -1,4 +1,4 @@
-FROM node:20-bookworm AS builder
+FROM node:24-bookworm AS builder
 
 RUN apt-get update && apt-get install -y \
     python3 \
@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /frontend
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci --legacy-peer-deps
 
 COPY . .
