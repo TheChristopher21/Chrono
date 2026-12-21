@@ -75,6 +75,12 @@
     "vite": "^6.4.6",
     "vitest": "^4.1.12"
   },
+  "allowScripts": {
+    "@pokusew/pcsclite@0.6.0": true,
+    "core-js": false,
+    "esbuild@0.25.12": true,
+    "pcsclite@1.0.1": true
+  },
   "overrides": {
     "dompurify": "3.5.2",
     "form-data": "4.0.6",
