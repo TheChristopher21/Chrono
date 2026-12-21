@@ -1,5 +1,5 @@
 // src/components/CorrectionModal.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import ModalOverlay from './ModalOverlay';
 import { formatDate } from '../utils/dateUtils';
@@ -16,6 +16,8 @@ const CorrectionModal = ({
                          }) => {
     const [entries, setEntries] = useState([]);
     const [reason, setReason] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const submitInFlight = useRef(false);
 
     useEffect(() => {
         if (visible) {
@@ -58,8 +60,9 @@ const CorrectionModal = ({
         setEntries((prev) => prev.filter((_, i) => i !== index));
     };
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
+        if (submitInFlight.current) return;
         if (!reason.trim()) {
             alert(t('correctionModal.reasonRequired', 'Bitte geben Sie einen Grund an.'));
             return;
@@ -68,7 +71,14 @@ const CorrectionModal = ({
             alert(t('correctionModal.timeRequired', 'Bitte füllen Sie alle Zeitfelder aus.'));
             return;
         }
-        onSubmit(entries, reason);
+        submitInFlight.current = true;
+        setSubmitting(true);
+        try {
+            await onSubmit(entries, reason);
+        } finally {
+            submitInFlight.current = false;
+            setSubmitting(false);
+        }
     };
 
     // map dashboard -> data-context expected by the isolated CSS
@@ -148,8 +158,8 @@ const CorrectionModal = ({
 
                         {/* Footer (sticky via CSS) */}
                         <div className="modal-footer">
-                            <button type="submit" className="button-primary">
-                                {t('submitCorrection', 'Antrag senden')}
+                            <button type="submit" className="button-primary" disabled={submitting}>
+                                {submitting ? t('saving', 'Wird gespeichert …') : t('submitCorrection', 'Antrag senden')}
                             </button>
                             <button type="button" onClick={onClose} className="button-secondary">
                                 {t('cancel', 'Abbrechen')}

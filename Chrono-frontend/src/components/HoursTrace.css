@@ -1,0 +1,53 @@
+.hours-trace, .hours-trace-block {
+    min-width: 0;
+    padding: 0.75rem;
+    border: 1px solid var(--aw-border, var(--up-border, var(--border-color, #aeb9cb)));
+    border-radius: 0.55rem;
+}
+
+.hours-trace summary {
+    width: fit-content;
+    cursor: pointer;
+    font-weight: 650;
+}
+
+.hours-trace-content { display: grid; gap: 0.65rem; margin-top: 0.75rem; }
+.hours-trace-block h4 { margin: 0 0 0.55rem; font-size: 0.92rem; }
+.hours-trace-block p, .hours-trace-content p { margin: 0.25rem 0; }
+.hours-trace-table-wrap { max-width: 100%; overflow-x: auto; }
+.hours-trace-table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+.hours-trace-table th, .hours-trace-table td { padding: 0.35rem 0.4rem; text-align: right; white-space: nowrap; }
+.hours-trace-table th[scope="row"] { text-align: left; }
+.hours-trace-table td { font-variant-numeric: tabular-nums; }
+.hours-trace-table tr + tr { border-top: 1px solid var(--aw-border, var(--up-border, var(--border-color, #aeb9cb))); }
+.hours-trace-punches { margin-top: 0.55rem; }
+.hours-trace-punches summary { cursor: pointer; }
+.hours-trace-punches dl { display: grid; gap: 0.35rem; margin-block-end: 0; }
+.hours-trace-punches dd { margin: 0.1rem 0 0; overflow-wrap: anywhere; }
+
+.hours-trace-button {
+    font: inherit;
+    font-weight: 650;
+    color: inherit;
+    background: transparent;
+    border: 1px solid currentColor;
+    border-radius: 0.4rem;
+    padding: 0.35rem 0.65rem;
+    cursor: pointer;
+}
+
+.hours-trace-button:disabled { cursor: default; opacity: 0.65; }
+.hours-trace-pay-amount { display: block; font-weight: 500; margin-top: 0.2rem; }
+.hours-trace-payroll { margin-block: 1rem; }
+.hours-trace-cases { display: grid; gap: 0.55rem; margin: 0; padding: 0; list-style: none; }
+.hours-trace-cases > li { display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; align-items: baseline; justify-content: space-between; padding: 0.2rem 0; }
+.hours-trace-cases time { display: block; }
+.hours-trace-estimate { margin-block: 0.6rem 0; font-size: 0.875rem; }
+.hours-trace-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.hours-trace-confirm { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; }
+.hours-trace-confirm label { display: grid; gap: 0.3rem; }
+
+@media (max-width: 440px) {
+    .hours-trace, .hours-trace-block { padding: 0.5rem; }
+    .hours-trace-table th, .hours-trace-table td { padding-inline: 0.2rem; }
+}

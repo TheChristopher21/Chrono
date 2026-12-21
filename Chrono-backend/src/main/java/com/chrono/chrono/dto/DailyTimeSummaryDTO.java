@@ -1,5 +1,9 @@
 package com.chrono.chrono.dto;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
@@ -13,13 +17,19 @@ public class DailyTimeSummaryDTO {
     private String dailyNote;
     private boolean needsCorrection;
     private PrimaryTimes primaryTimes;
+    private Integer expectedMinutes;
+    private Integer differenceMinutes;
+    private Boolean hasTrackedEntries;
 
     public static class PrimaryTimes {
         private LocalTime firstStartTime;
         private LocalTime lastEndTime;
         private boolean isOpen;
 
-        public PrimaryTimes(LocalTime firstStartTime, LocalTime lastEndTime, boolean isOpen) {
+        @JsonCreator
+        public PrimaryTimes(@JsonProperty("firstStartTime") LocalTime firstStartTime,
+                            @JsonProperty("lastEndTime") LocalTime lastEndTime,
+                            @JsonProperty("open") @JsonAlias("isOpen") boolean isOpen) {
             this.firstStartTime = firstStartTime;
             this.lastEndTime = lastEndTime;
             this.isOpen = isOpen;
@@ -39,6 +49,7 @@ public class DailyTimeSummaryDTO {
         this.dailyNote = dailyNote;
         this.needsCorrection = needsCorrection;
         this.primaryTimes = primaryTimes;
+        this.hasTrackedEntries = entries != null && !entries.isEmpty();
     }
 
     // Getter
@@ -50,4 +61,11 @@ public class DailyTimeSummaryDTO {
     public String getDailyNote() { return dailyNote; }
     public boolean isNeedsCorrection() { return needsCorrection; }
     public PrimaryTimes getPrimaryTimes() { return primaryTimes; }
+    public Integer getExpectedMinutes() { return expectedMinutes; }
+    public Integer getDifferenceMinutes() { return differenceMinutes; }
+    public Boolean getHasTrackedEntries() { return hasTrackedEntries; }
+
+    public void setExpectedMinutes(Integer expectedMinutes) { this.expectedMinutes = expectedMinutes; }
+    public void setDifferenceMinutes(Integer differenceMinutes) { this.differenceMinutes = differenceMinutes; }
+    public void setHasTrackedEntries(Boolean hasTrackedEntries) { this.hasTrackedEntries = hasTrackedEntries; }
 }

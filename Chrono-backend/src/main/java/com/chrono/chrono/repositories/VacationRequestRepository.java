@@ -12,6 +12,11 @@ import java.util.List;
 
 public interface VacationRequestRepository extends JpaRepository<VacationRequest, Long> {
 
+    @Query("SELECT v FROM VacationRequest v JOIN FETCH v.user WHERE v.user.id IN :userIds " +
+            "AND v.approved = true AND v.startDate <= :end AND v.endDate >= :start")
+    List<VacationRequest> findDashboardApprovedVacations(@Param("userIds") List<Long> userIds,
+            @Param("start") java.time.LocalDate start, @Param("end") java.time.LocalDate end);
+
     List<VacationRequest> findByUser(User user);
 
     List<VacationRequest> findByUserAndApprovedTrue(User user);

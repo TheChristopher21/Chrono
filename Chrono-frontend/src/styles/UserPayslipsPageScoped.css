@@ -199,6 +199,8 @@
     text-align: right;
     white-space: nowrap;
 }
+.user-payslips-page .user-payslip-composition-toggle { margin-inline-end: 0.35rem; }
+.user-payslips-page .payslip-table .user-payslip-composition td { white-space: normal; }
 
 /* ---------------- Responsive Table (Mobile Cards) ---------------- */
 @media (max-width: 768px) {
@@ -232,6 +234,8 @@
     .user-payslips-page .actions-col {
         justify-content: flex-end;
     }
+    .user-payslips-page .payslip-table .user-payslip-composition td { display: block; }
+    .user-payslips-page .payslip-table .user-payslip-composition td::before { display: none; }
 }
 
 /* ---------------- Kleinigkeiten ---------------- */

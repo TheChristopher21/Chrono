@@ -86,7 +86,7 @@ public class EmailService {
         msg.setFrom("siefertchristopher@chrono-logisch.ch");
         msg.setTo(user.getEmail());
         msg.setSubject("Neue Gehaltsabrechnung bereit");
-        msg.setText("Ihre Abrechnung vom " + payslip.getPeriodStart() + " bis " + payslip.getPeriodEnd() + " ist erstellt.");
+        msg.setText("Ihre Abrechnung vom " + payslip.effectiveWorkPeriodStart() + " bis " + payslip.effectiveWorkPeriodEnd() + " ist erstellt.");
         sendSafely(msg, "payslip-generated");
     }
 
@@ -96,9 +96,40 @@ public class EmailService {
         SimpleMailMessage msg = new SimpleMailMessage();
         msg.setFrom("siefertchristopher@chrono-logisch.ch");
         msg.setTo(user.getEmail());
-        msg.setSubject("Gehaltsabrechnung freigegeben");
-        msg.setText("Ihre Abrechnung vom " + payslip.getPeriodStart() + " bis " + payslip.getPeriodEnd() + " wurde freigegeben.");
+        String subject = payslip.isHoursOnly() ? "Stundenabschluss freigegeben" : "Gehaltsabrechnung freigegeben";
+        String document = payslip.isHoursOnly() ? "Ihr Stundenabschluss" : "Ihre Abrechnung";
+        if (payslip.isRecordedHoursPayout()) {
+            subject = "Beleg zur Stundenauszahlung freigegeben";
+            document = "Ihr Beleg zur Stundenauszahlung";
+        }
+        msg.setSubject(subject);
+        msg.setText(document + " vom " + payslip.effectiveWorkPeriodStart() + " bis " + payslip.effectiveWorkPeriodEnd() + " wurde freigegeben.");
         sendSafely(msg, "payslip-approved");
+    }
+
+    public void sendOperationalAlert(String recipient, String subject, String text) {
+        if (recipient == null || recipient.isBlank() || text == null || text.isBlank()) {
+            return;
+        }
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom("siefertchristopher@chrono-logisch.ch");
+        message.setTo(recipient.trim());
+        message.setSubject(subject == null || subject.isBlank() ? "Chrono Betriebsalarm" : subject);
+        message.setText(text);
+        sendSafely(message, "operational-alert");
+    }
+
+    /** Durable dispatchers must observe SMTP failures before acknowledging delivery. */
+    public void sendOperationalAlertChecked(String recipient, String subject, String text) {
+        if (recipient == null || recipient.isBlank() || text == null || text.isBlank()) {
+            throw new IllegalArgumentException("Operational alert recipient and message are required.");
+        }
+        SimpleMailMessage message = new SimpleMailMessage();
+        message.setFrom("siefertchristopher@chrono-logisch.ch");
+        message.setTo(recipient.trim());
+        message.setSubject(subject == null || subject.isBlank() ? "Chrono Betriebsalarm" : subject);
+        message.setText(text);
+        mailSender.send(message);
     }
 
     private void sendSafely(SimpleMailMessage message, String context) {

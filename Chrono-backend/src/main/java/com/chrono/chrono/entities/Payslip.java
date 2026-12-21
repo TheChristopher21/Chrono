@@ -2,6 +2,7 @@ package com.chrono.chrono.entities;
 
 import jakarta.persistence.*;
 import jakarta.persistence.Convert;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +20,10 @@ public class Payslip {
 
     private LocalDate periodStart;
     private LocalDate periodEnd;
+    @Column(name = "work_period_start")
+    private LocalDate workPeriodStart;
+    @Column(name = "work_period_end")
+    private LocalDate workPeriodEnd;
     private Double grossSalary;
     private Double deductions;
     private Double netSalary;
@@ -28,6 +33,10 @@ public class Payslip {
     private Double taxFreeAllowances;
     private Double overtimeHours;
     private boolean payoutOvertime = false;
+    @Column(name = "settled_work_minutes")
+    private Integer settledWorkMinutes;
+    @Column(name = "recorded_payout_amount", precision = 15, scale = 2)
+    private BigDecimal recordedPayoutAmount;
 
     @ElementCollection
     @CollectionTable(name = "payslip_earnings", joinColumns = @JoinColumn(name = "payslip_id"))
@@ -50,6 +59,17 @@ public class Payslip {
     private String socialSecurityNumber;
 
     private String payType;
+    @Column(length = 40)
+    private String calculationVersion;
+    @Lob @Column(columnDefinition = "longtext")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private String calculationSnapshot;
+    @Column(length = 3)
+    private String currency;
+    private Long correctionOfId;
+    private Long supersedesCorrectionId;
+    @Column(length = 36)
+    private String correctionBatch;
     private boolean locked = false;
     private String pdfPath;
 
@@ -70,6 +90,13 @@ public class Payslip {
 
     public LocalDate getPeriodEnd() { return periodEnd; }
     public void setPeriodEnd(LocalDate periodEnd) { this.periodEnd = periodEnd; }
+    public LocalDate getWorkPeriodStart() { return workPeriodStart; }
+    public void setWorkPeriodStart(LocalDate workPeriodStart) { this.workPeriodStart = workPeriodStart; }
+    public LocalDate getWorkPeriodEnd() { return workPeriodEnd; }
+    public void setWorkPeriodEnd(LocalDate workPeriodEnd) { this.workPeriodEnd = workPeriodEnd; }
+    public boolean hasRollingWorkPeriod() { return workPeriodStart != null && workPeriodEnd != null; }
+    public LocalDate effectiveWorkPeriodStart() { return workPeriodStart == null ? periodStart : workPeriodStart; }
+    public LocalDate effectiveWorkPeriodEnd() { return workPeriodEnd == null ? periodEnd : workPeriodEnd; }
 
     public Double getGrossSalary() { return grossSalary; }
     public void setGrossSalary(Double grossSalary) { this.grossSalary = grossSalary; }
@@ -97,6 +124,12 @@ public class Payslip {
 
     public boolean isPayoutOvertime() { return payoutOvertime; }
     public void setPayoutOvertime(boolean payoutOvertime) { this.payoutOvertime = payoutOvertime; }
+    public Integer getSettledWorkMinutes() { return settledWorkMinutes; }
+    public void setSettledWorkMinutes(Integer settledWorkMinutes) { this.settledWorkMinutes = settledWorkMinutes; }
+    public boolean isHoursOnly() { return settledWorkMinutes != null; }
+    public BigDecimal getRecordedPayoutAmount() { return recordedPayoutAmount; }
+    public void setRecordedPayoutAmount(BigDecimal recordedPayoutAmount) { this.recordedPayoutAmount = recordedPayoutAmount; }
+    public boolean isRecordedHoursPayout() { return recordedPayoutAmount != null; }
 
     public List<PayComponent> getEarnings() { return earnings; }
     public void setEarnings(List<PayComponent> earnings) { this.earnings = earnings; }
@@ -120,6 +153,19 @@ public class Payslip {
     public void setSocialSecurityNumber(String socialSecurityNumber) { this.socialSecurityNumber = socialSecurityNumber; }
 
     public String getPayType() { return payType; }
+    public String getCalculationVersion() { return calculationVersion; }
+    public void setCalculationVersion(String v) { calculationVersion = v; }
+    public String getCalculationSnapshot() { return calculationSnapshot; }
+    public void setCalculationSnapshot(String v) { calculationSnapshot = v; }
+    public String getCurrency() { return currency; }
+    public Long getCorrectionOfId() { return correctionOfId; }
+    public void setCorrectionOfId(Long value) { correctionOfId = value; }
+    public Long getSupersedesCorrectionId() { return supersedesCorrectionId; }
+    public void setSupersedesCorrectionId(Long value) { supersedesCorrectionId = value; }
+    public String getCorrectionBatch() { return correctionBatch; }
+    public void setCorrectionBatch(String value) { correctionBatch = value; }
+    public boolean isCorrection() { return correctionOfId != null; }
+    public void setCurrency(String v) { currency = v; }
     public void setPayType(String payType) { this.payType = payType; }
 
     public boolean isLocked() { return locked; }

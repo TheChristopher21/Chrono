@@ -1,18 +1,52 @@
 // src/pages/PayslipsPage.jsx
-import { useState, useEffect } from 'react';
+import { Fragment, useEffect, useId, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import Navbar from '../components/Navbar';
+import { PayslipHoursComposition } from '../components/HoursTrace';
 import api from '../utils/api';
+import { canEditPayslipPayout, formatPayrollMinutes, getPayslipPayoutDate, getPayslipPeriod, hasRecordedPayout } from '../utils/payrollPeriods';
 import { useTranslation } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import ScheduleAllModal from '../components/ScheduleAllModal';
+import { useRefreshOnMutation } from '../hooks/useRefreshOnMutation.js';
 
 // Styles
 import "../styles/UserPayslipsPageScoped.css"; // <— NEU
 
+const PayslipPeriodCell = ({ slip, t, children }) => {
+    const { start, end } = getPayslipPeriod(slip);
+    return <td data-label={t('payslips.period')}>
+        {start} – {end}
+        {slip.hoursOnly && <div>{hasRecordedPayout(slip)
+            ? t('payslips.recordedPayoutHours', 'Stundenauszahlung · {{hours}} Std:Min.', { hours: formatPayrollMinutes(slip.settledWorkMinutes) })
+            : t('payslips.hoursOnlySummary', 'Stundenabschluss · {{hours}} Std:Min.', { hours: formatPayrollMinutes(slip.settledWorkMinutes) })}</div>}
+        {children}
+    </td>;
+};
+
+const PayslipPaymentCells = ({ slip, t }) => (
+    <>
+        <td data-label={t('payslips.gross')}>{slip.hoursOnly ? '–' : `${slip.grossSalary?.toFixed(2) ?? ''} ${slip.currency || 'CHF'}`}</td>
+        <td data-label={t('payslips.net')}>{slip.hoursOnly ? '–' : `${slip.netSalary?.toFixed(2) ?? ''} ${slip.currency || 'CHF'}`}</td>
+        <td data-label={t('payslips.payoutDate')}>
+            {getPayslipPayoutDate(slip) ?? (slip.hoursOnly ? '–' : null)}
+            {hasRecordedPayout(slip) && <div>{t('payslips.recordedPayoutSummary', 'Erfasste Auszahlung · {{amount}}', {
+                amount: `${Number(slip.recordedPayoutAmount).toFixed(2)} ${slip.currency || 'CHF'}`,
+            })}</div>}
+        </td>
+    </>
+);
+
 const PayslipsPage = () => {
     const { t } = useTranslation();
     const { currentUser } = useAuth();
-    const isAdmin = currentUser?.roles?.includes('ROLE_ADMIN');
+    const [searchParams] = useSearchParams();
+    const requestedId = searchParams.get('payslipId');
+    const requestedSlip = /^\d+$/.test(requestedId ?? '') ? requestedId : null;
+    const isAdmin = !requestedSlip && currentUser?.roles?.includes('ROLE_ADMIN');
+    const [selection, setSelection] = useState(null);
+    const expandedSlip = selection?.requestedSlip === requestedSlip ? selection.id : requestedSlip;
+    const detailsPrefix = useId();
 
     // States...
     const [pendingSlips, setPendingSlips] = useState([]);
@@ -24,6 +58,15 @@ const PayslipsPage = () => {
     const [scheduleVisible, setScheduleVisible] = useState(false);
     const [isPendingExpanded, setIsPendingExpanded] = useState(true);
     const [isApprovedExpanded, setIsApprovedExpanded] = useState(true);
+    const [refreshTick, setRefreshTick] = useState(0);
+
+    useRefreshOnMutation(['payroll', 'people'], () => {
+        setRefreshTick((value) => value + 1);
+    }, {
+        refreshOnLocalMutation: false,
+        refreshOnFocus: true,
+        focusThrottleMs: 30_000,
+    });
 
     useEffect(() => {
         if (!currentUser) return;
@@ -35,7 +78,7 @@ const PayslipsPage = () => {
             // User-Ansicht
             api.get('/api/payslips/my', { params: filter }).then(res => setApprovedSlips(res.data || []));
         }
-    }, [currentUser, filter, isAdmin]);
+    }, [currentUser, filter, isAdmin, refreshTick]);
 
     // Admin-Funktionen...
     const approve = id => api.post(`/api/payslips/approve/${id}`).then(() => api.get('/api/payslips/admin/pending').then(res => setPendingSlips(res.data || [])));
@@ -140,11 +183,11 @@ const PayslipsPage = () => {
                                 <tbody>
                                 {pendingSlips.map(ps => (
                                     <tr key={ps.id}>
-                                        <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td><td data-label={t('payslips.period')}>{ps.periodStart} – {ps.periodEnd}</td>
-                                        <td data-label={t('payslips.gross')}>{ps.grossSalary?.toFixed(2)} {ps.currency || 'CHF'}</td><td data-label={t('payslips.net')}>{ps.netSalary?.toFixed(2)} {ps.currency || 'CHF'}</td>
-                                        <td data-label={t('payslips.payoutDate')}>{ps.payoutDate}</td>
+                                        <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td>
+                                        <PayslipPeriodCell slip={ps} t={t} />
+                                        <PayslipPaymentCells slip={ps} t={t} />
                                         <td className="actions-col">
-                                            <button type="button" className="button-secondary" onClick={() => editPayoutDate(ps.id, ps.payoutDate)}>{t('payslips.editPayout')}</button>
+                                            {canEditPayslipPayout(ps) && <button type="button" className="button-secondary" onClick={() => editPayoutDate(ps.id, ps.payoutDate)}>{t('payslips.editPayout')}</button>}
                                             <button type="button" className="button-success" onClick={() => approve(ps.id)}>{t('payslips.approve')}</button>
                                         </td>
                                     </tr>
@@ -201,17 +244,25 @@ const PayslipsPage = () => {
                                     </tr>
                                     </thead>
                                     <tbody>
-                                    {approvedSlips.map(ps => (
-                                        <tr key={ps.id}>
+                                    {approvedSlips.map(ps => {
+                                        const isExpanded = !isAdmin && expandedSlip === String(ps.id);
+                                        const detailsId = `${detailsPrefix}-payslip-${ps.id}`;
+                                        return <Fragment key={ps.id}>
+                                        <tr>
                                             {isAdmin && <td data-label={t('payslips.user')}>{ps.firstName} {ps.lastName}</td>}
-                                            <td data-label={t('payslips.period')}>{ps.periodStart} – {ps.periodEnd}</td>
-                                            <td data-label={t('payslips.gross')}>{ps.grossSalary?.toFixed(2)} {ps.currency || 'CHF'}</td><td data-label={t('payslips.net')}>{ps.netSalary?.toFixed(2)} {ps.currency || 'CHF'}</td>
-                                            <td data-label={t('payslips.payoutDate')}>{ps.payoutDate}</td>
+                                            <PayslipPeriodCell slip={ps} t={t}>
+                                                {ps.correctionOfId && <div>Differenzbeleg zu #{ps.correctionOfId}{Number(ps.netSalary) < 0 ? ' · Rückforderung / Verrechnung' : ''}</div>}
+                                            </PayslipPeriodCell>
+                                            <PayslipPaymentCells slip={ps} t={t} />
                                             <td className="actions-col">
+                                                {!isAdmin && <button type="button" className="button-secondary user-payslip-composition-toggle" aria-expanded={isExpanded} aria-controls={isExpanded ? detailsId : undefined}
+                                                    onClick={() => setSelection({ requestedSlip, id: isExpanded ? null : String(ps.id) })}>{t('hoursTrace.composition', 'Zusammensetzung')}</button>}
                                                 <button type="button" className="button-primary" onClick={() => printPdf(ps.id)}>{t('payslips.print')}</button>
                                             </td>
                                         </tr>
-                                    ))}
+                                        {isExpanded && <tr className="user-payslip-composition"><td colSpan={5} id={detailsId}><PayslipHoursComposition payslipId={ps.id} /></td></tr>}
+                                        </Fragment>;
+                                    })}
                                     </tbody>
                                 </table>
                             </div>
